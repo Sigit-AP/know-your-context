@@ -30,7 +30,8 @@ LOCK = OUT.with_suffix(OUT.suffix + ".lock")
 LEVELS = ("L1", "L2", "L3", "L4")
 PRODUCTS = ("graphify", "codegraph", "kyc")
 CELLS = tuple((level, product) for level in LEVELS for product in PRODUCTS)
-REQUIRED_CELL_FIELDS = ("level", "product", "command", "started_at", "ended_at", "exit_code", "stdout")
+REQUIRED_CELL_FIELDS = ("level", "product", "command", "started_at", "ended_at", "exit_code", "stdout", "stderr")
+REQUIRED_METADATA_FIELDS = ("git_head", "model_route", "hardware", "corpus", "tools")
 
 
 def now() -> str:
@@ -106,12 +107,21 @@ def benchmark_process_active() -> bool:
     if LOCK.exists():
         return True
     try:
-        text = subprocess.check_output(["ps", "-eo", "args="], text=True)
+        text = subprocess.check_output(["ps", "-eo", "pid=,args="], text=True)
     except Exception:
         return False
     needles = ("harness_final.py", "harness2.py", "final_manifest.py")
-    me = str(os.getpid())
-    return any(any(n in line for n in needles) and me not in line for line in text.splitlines())
+    me = os.getpid()
+    for line in text.splitlines():
+        pid, _, args = line.strip().partition(" ")
+        try:
+            if int(pid) == me:
+                continue
+        except ValueError:
+            continue
+        if any(n in args for n in needles):
+            return True
+    return False
 
 
 def write_manifest(doc: dict[str, Any]) -> None:
@@ -131,6 +141,7 @@ def run() -> int:
     LOCK.write_text(f"pid={os.getpid()} started={now()}\n", encoding="utf-8")
     started = now()
     doc: dict[str, Any] = {"schema": "final-benchmark-manifest.v1", "status": "INCOMPLETE", "started_at": started, "metadata": metadata(), "cells": []}
+    write_manifest(doc)
     try:
         for level, product in CELLS:
             cell_start = now()
@@ -140,6 +151,8 @@ def run() -> int:
                 cell = {"level": level, "product": product, "command": cmd, "started_at": cell_start, "ended_at": now(), "exit_code": p.returncode, "stdout": p.stdout, "stderr": p.stderr}
             except subprocess.TimeoutExpired as exc:
                 cell = {"level": level, "product": product, "command": cmd, "started_at": cell_start, "ended_at": now(), "exit_code": None, "stdout": exc.stdout or "", "stderr": (exc.stderr or "") + "\nTIMEOUT"}
+            except Exception as exc:  # record the failure as evidence instead of losing the cell
+                cell = {"level": level, "product": product, "command": cmd, "started_at": cell_start, "ended_at": now(), "exit_code": None, "stdout": "", "stderr": repr(exc)}
             doc["cells"].append(cell)
             doc["metadata"] = metadata()
             write_manifest(doc)
@@ -153,8 +166,24 @@ def run() -> int:
 
 def validate(doc: dict[str, Any]) -> list[str]:
     problems = []
-    if tuple(doc.get("metadata", {}).get("corpus", {})) != LEVELS:
+    metadata_doc = doc.get("metadata")
+    if not isinstance(metadata_doc, dict):
+        problems.append("metadata is not an object")
+        metadata_doc = {}
+    for field in REQUIRED_METADATA_FIELDS:
+        if field not in metadata_doc or metadata_doc[field] in (None, "", {}):
+            problems.append(f"metadata missing {field}")
+    corpus = metadata_doc.get("corpus", {})
+    if not isinstance(corpus, dict) or tuple(corpus) != LEVELS:
         problems.append("corpus metadata missing one or more L1-L4 tiers")
+    else:
+        for level in LEVELS:
+            entry = corpus[level]
+            if not isinstance(entry, dict) or not entry.get("sha256") or "file_count" not in entry:
+                problems.append(f"corpus metadata missing hash for {level}")
+    tools = metadata_doc.get("tools", {})
+    if not isinstance(tools, dict) or not tools.get("python") or not tools.get("git") or not tools.get("harness"):
+        problems.append("tool metadata missing python, git, or harness version evidence")
     cells = doc.get("cells")
     if not isinstance(cells, list):
         return ["cells is not a list"]

@@ -1,11 +1,23 @@
 # Reading the 7-level verdict
 
+> **Canonical status: PROVISIONAL / BLOCKED**
+>
+> Blockers: the Finish #1 instrument has not been rerun at HEAD `bfc9cc1`;
+> the L1 table is not synchronized to the current ledger; L4 `storm_rss_mb`
+> remains unresolved as a repeated-band comparison; server/daemon mode,
+> dedicated non-ASCII stress, and retrieval relevance with ground truth remain
+> **BELUM TERUKUR**. The five-reference acceptance record is also incomplete:
+> TokenEconomizer and karpathy-skills snapshots are unavailable at the paths
+> recorded by the study, and no per-reference ingest/retrieval/deterministic
+> rerun record exists for all five. Do not treat this document as a final
+> Finish #1/#2 sign-off.
+
 `bench/verdict/` is a machine-measured verdict instrument: 7 levels × 10
 metrics = 70 metrics, each computed by a script over all three repositories
 (this repo, codegraph, graphify). Nothing is hand-written; every metric in
 the ledger records its raw value and the exact measuring command, so any
 number can be re-produced with
-`uv run python bench/verdict/run.py metric <id> --repo <ours|codegraph|graphify>`.
+`.venv/bin/python bench/verdict/run.py metric <id> --repo <ours|codegraph|graphify>`.
 
 ## Scoring rules
 
@@ -77,9 +89,9 @@ never converted into a number.
 ## How to run
 
 ```bash
-uv run python bench/verdict/run.py check   # static validation of the instrument
-uv run python bench/verdict/run.py run     # full 70-metric run, writes results/
-uv run python bench/verdict/run.py print   # markdown summary of the last ledger
+.venv/bin/python bench/verdict/run.py check   # static validation of the instrument
+.venv/bin/python bench/verdict/run.py run     # full 70-metric run, writes results/
+.venv/bin/python bench/verdict/run.py print   # markdown summary of the last ledger
 ```
 
 Exit codes: 0 = ok, 1 = check failed, 2 = usage error. Opponent repo roots
@@ -106,28 +118,28 @@ membuat `storm_rss_mb` menjadi metrik mahal, dan `sqlite RSS cap` menurunkan
 `ingest_rss_mb` L4 dari 1.356,9 MB ke 721,4 MB sehingga verdict metrik itu
 berubah KALAH → MENANG.
 
-### Status akhir per level (baris kanonik)
+### Status per level in the cited historical matrix (not current sign-off)
 
 | Level | MENANG | SETARA | KALAH | Sumber |
 |-------|--------|--------|-------|--------|
-| L1 (100 file, 1 agen) | 4 | 6 | 0 | `docs/research/final-head-to-head.md` §L1 |
-| L2 (1.000 file, 10 agen) | 7 | 4 | 0 | §L2 |
-| L3 (5.000 file, 50 agen) | 10 | 1 | 0 | §L3 |
-| L4 (5.137 file / 2,12 jt LOC, 50 agen) | 10 | 0 | 1 | §L4 |
+| L1 (100 file, 1 agen) | 4 | 5 | 1 | `docs/research/final-head-to-head.md` §L1 |
+| L2 (1.000 file, 10 agen) | 6 | 4 | 0 | `docs/research/final-head-to-head.md` §L2 |
+| L3 (5.000 file, 50 agen) | 7 | 1 | 2 | `docs/research/final-head-to-head.md` §L3 |
+| L4 (5.137 file / 2,12 jt LOC, 50 agen) | 6 | 4 | 2 | `docs/research/final-head-to-head.md` §L4 |
 
 Reproduksi:
 
 ```
 /root/know-your-context/.venv/bin/python /root/.hermes/cache/scratch/stress3/harness_final.py L3,L4 kyc
-uv run python bench/verdict/run.py run      # instrumen 7-level
+.venv/bin/python bench/verdict/run.py run      # instrumen 7-level
 ```
 
 ### Sudah tercapai vs belum
 
-- **Tercapai:** ingest wall (L4 281–295 s vs 1.480/1.730 s), `ingest_rss_mb`
-  (718–727 MB < 860/1.645), `artifact_mb`, `q_p50` (24,8–27,4 s vs
-  119,5/127,7 s), hit-rate W1/W2 50/50, error 0 %, sigkill 0, `solo_w1`
-  (532–742 ms vs 1.678/58.849 ms) — pada L4.
+**Cited evidence, not a current final score:** the source audit records L4
+ingest wall, `ingest_rss_mb`, `artifact_mb`, `q_p50`, hit-rate W1/W2, error,
+sigkill, and `solo_w1` observations. These remain subject to the blockers
+above and are not promoted here to a current acceptance result.
 - **Belum:** `storm_rss_mb` L4 = 2.556–2.630 MB vs graphify 2.413 MB
   (**+7 %**, KALAH). L3 `storm_rss_mb` 2.490–2.542 vs 2.436 (**SETARA**).
   L1 `q_p50` 746 ms vs graphify 630 ms (**SETARA**).

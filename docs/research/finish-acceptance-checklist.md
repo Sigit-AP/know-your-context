@@ -130,9 +130,9 @@ The canonical harness is serial and append-only:
 .venv/bin/python /root/.hermes/cache/scratch/stress3/compare_final.py
 ```
 
-If the harness actually requires `python3` rather than the venv interpreter,
-record that exception and the interpreter path used; do not mix environments
-within a matrix. The matrix is admissible only if each product has the same
+All Python harnesses in this checklist must use `.venv/bin/python`; do not
+substitute another interpreter or mix environments within a matrix. The matrix
+is admissible only if each product has the same
 pristine corpus, workload, timeout, and measurement window.
 
 ## 5. Hardware tiers and downgrade/upgrade acceptance

@@ -207,7 +207,7 @@ Confidence below means confidence in the **current evidence**, not confidence th
 
 ## F2-O — Reproducibility of published commands
 
-- **Current evidence:** `final-head-to-head.md` reproduction commands use bare `python3` and scratch paths outside the repo; `finish-1-2-audit.md` cites ledger paths under `/root/.hermes/cache/scratch/`.
+- **Current evidence:** `final-head-to-head.md` reproduction commands are not venv-pinned and use scratch paths outside the repo; `finish-1-2-audit.md` cites ledger paths under `/root/.hermes/cache/scratch/`.
 - **Evidence class:** Method/reproducibility.
 - **Confidence:** High that the commands are not venv-pinned as published.
 - **Missing proof:** no pinned harness/corpus digest, no statement of which scratch artifacts are required and immutable, no proof a clean checkout reproduces a row.

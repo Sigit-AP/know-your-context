@@ -34,7 +34,7 @@ The earlier study's own boundary is important: it reports **10/10 question score
 Counts below come from this audit command (dependency/build directories excluded):
 
 ```bash
-python - <<'PY'
+.venv/bin/python - <<'PY'
 from pathlib import Path
 from collections import Counter
 roots = {
