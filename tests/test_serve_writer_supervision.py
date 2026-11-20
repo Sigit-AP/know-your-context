@@ -154,6 +154,14 @@ def test_writer_restart_budget_exhaustion_is_terminal(daemon: Any) -> None:
 
     arbiter._drain_audit = always_crash  # noqa: SLF001 - every incarnation crashes
     writer = watchdog._workers["writer"]  # noqa: SLF001
+    # Start the drill from a clean budget: a slow host can spend a restart on
+    # daemon start-up before the injection, which would leave only one restart
+    # for the drill and make the count assertion depend on host load.
+    with writer._lifecycle_lock:  # noqa: SLF001 - deterministic drill seam
+        writer._restart_times.clear()  # noqa: SLF001
+        writer._restart_count = 0  # noqa: SLF001
+        writer._terminal = False  # noqa: SLF001
+        writer._state = type(writer._state)("healthy")  # noqa: SLF001
     assert wait_for(lambda: writer.terminal, timeout=30.0), "restart budget never exhausted"
     assert writer.state == "dead"
     kinds = [entry["kind"] for entry in instance._worker_alerts if entry["worker"] == "writer"]  # noqa: SLF001

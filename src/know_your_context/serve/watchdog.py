@@ -83,9 +83,21 @@ class WatchdogPolicy:
     max_restarts: int = 3
     restart_window_seconds: float = 60.0
     check_interval_seconds: float = 1.0
+    #: How long ``restart()`` waits for a just-crashed incarnation to finish
+    #: unwinding before refusing the restart. A refusal while the old thread
+    #: is still alive is *transient*: treating it as terminal marked workers
+    #: dead after one restart instead of the configured budget (observed under
+    #: host load). Waiting is bounded and never duplicates a consumer.
+    restart_join_seconds: float = 1.0
 
     def __post_init__(self) -> None:
-        for name in ("suspect_seconds", "stall_seconds", "restart_window_seconds", "check_interval_seconds"):
+        for name in (
+            "suspect_seconds",
+            "stall_seconds",
+            "restart_window_seconds",
+            "check_interval_seconds",
+            "restart_join_seconds",
+        ):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
                 raise ValueError(f"{name} must be a number > 0, got {value!r}")
@@ -352,8 +364,15 @@ class SupervisedThread:
                 self._terminal = True
                 return False
             if self._thread.is_alive():
-                # A live wedged thread cannot be replaced without duplicating
-                # its work — refuse; the watchdog escalates to dead+alert.
+                # A crashed incarnation may still be unwinding (its ``finally``
+                # blocks run after the exception). Wait bounded, then re-check:
+                # refusing here would burn the episode as "dead" and swallow
+                # restarts the budget still allows.
+                self._thread.join(timeout=self._policy.restart_join_seconds)
+            if self._thread.is_alive():
+                # Still alive after the grace period: a wedged thread cannot be
+                # replaced without duplicating its work — refuse; the watchdog
+                # escalates to dead+alert (SUB-132 semantics preserved).
                 return False
             self._restart_times.append(self._now())
             self._restart_count += 1
