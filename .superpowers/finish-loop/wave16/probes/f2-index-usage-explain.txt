@@ -1,0 +1,32 @@
+# PROBE: f2-index-usage-explain
+# Command: EXPLAIN QUERY PLAN for the exact SQL shapes in src/ (store.py, pipeline.py, resolver.py, synthesis.py, debt.py, code_intel_sql.py) against the wave12 store copy opened read-only (mode=ro).
+# Executed wave16 L3 planning.
+
+symbols_by_path:
+   (4, 0, 62, 'SEARCH symbols USING INDEX idx_symbols_path (path=?)')
+   (29, 0, 0, 'USE TEMP B-TREE FOR LAST TERM OF ORDER BY')
+pipeline_symbols_by_path:
+   (4, 0, 62, 'SEARCH symbols USING INDEX idx_symbols_path (path=?)')
+   (16, 0, 0, 'USE TEMP B-TREE FOR ORDER BY')
+symbols_by_kind:
+   (4, 0, 62, 'SEARCH symbols USING INDEX idx_symbols_kind (kind=?)')
+   (13, 0, 0, 'USE TEMP B-TREE FOR ORDER BY')
+edges_by_source:
+   (4, 0, 61, 'SEARCH graph_edges USING INDEX idx_graph_edges_source_kind (source=? AND kind=?)')
+   (28, 0, 0, 'USE TEMP B-TREE FOR LAST TERM OF ORDER BY')
+edges_by_target:
+   (4, 0, 61, 'SEARCH graph_edges USING INDEX idx_graph_edges_target_kind (target=? AND kind=?)')
+   (28, 0, 0, 'USE TEMP B-TREE FOR LAST TERM OF ORDER BY')
+edge_dedup_probe:
+   (3, 0, 61, 'SEARCH graph_edges USING INDEX idx_graph_edges_target_kind (target=? AND kind=?)')
+pipeline_edges_by_target_in:
+   (3, 0, 72, 'SEARCH graph_edges USING INDEX idx_graph_edges_target_kind (target=?)')
+unresolved_by_source:
+   (4, 0, 61, 'SEARCH unresolved_refs USING INDEX idx_unresolved_source (source_node_id=?)')
+   (18, 0, 0, 'USE TEMP B-TREE FOR ORDER BY')
+unresolved_distinct_target:
+   (8, 0, 61, 'SEARCH unresolved_refs USING INDEX idx_unresolved_source (source_node_id=?)')
+   (17, 0, 0, 'USE TEMP B-TREE FOR DISTINCT')
+unresolved_debt_scan:
+   (3, 0, 216, 'SCAN unresolved_refs')
+   (15, 0, 0, 'USE TEMP B-TREE FOR ORDER BY')

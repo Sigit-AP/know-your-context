@@ -3,33 +3,76 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
-.superpowers/
 graphify-out/
 .hermes-knowledge/
 know-your-context-projection/
 *.sqlite3-wal
 *.sqlite3-shm
-bench/results/*
-# Release evidence: the fresh green ledger cited by docs/verification.md stays tracked.
-!bench/results/ledger-20261026T031852Z.json
-!bench/results/ledger-20261026T185954Z.json
 kernel-rust/target/
 
-# --- Local evidence caches: never committable, must stay readable on disk -----
+# --- Loop state and wave evidence: tracked (planning + measurements) ---------
+# .superpowers/ holds the loop state (LOOP-V4-STATE.json), the wave reports,
+# the SDD plans and the collab handoffs — those are planning docum, so they are
+# tracked. Only the two directories below are excluded: they are verbatim
+# copies of the competitors' corpora (wave5/corpus-L1 = 1.2 MB,
+# wave8/fanout = 3.4 MB), not our work.
+.superpowers/finish-loop/wave5/corpus-L1/
+.superpowers/finish-loop/wave8/fanout/
+
+# --- Local evidence cache: never committable, must stay readable on disk -----
 # .cache/ is 5.3 GB / ~67k files of downloaded benchmark corpora and nine
 # cloned competitor repositories. Eleven test modules read it at runtime, so it
 # cannot be deleted; nothing in it is source, and one `git add -A` would stage
 # ~68k paths plus nine gitlinks. Ignore it: ignore never touches what is on disk.
 .cache/
 
-# scratch/ is local profiling evidence: 22 SQLite stores, cProfile dumps and
-# one-off probes. Two dirs hold tracked harness scripts; keep those visible so
-# they stay editable, ignore everything else.
+# --- bench/results: all ledgers tracked (18 MB) -------------------------------
+# The previous rule ignored every ledger except two pinned ones, which hid the
+# evidence the docs cite. They are tracked now.
+
+# scratch/ is profiling evidence: SQLite stores, cProfile dumps and one-off
+# probes. The prose and scripts are tracked; the materialized corpora and the
+# stores (18 GB) are not.
 /scratch/*
 !/scratch/sub185/
 !/scratch/sub192-ab/
-# Local stores are never committable anywhere under scratch.
+!/scratch/*.py
+!/scratch/*.md
+!/scratch/l1-cycle4/
+!/scratch/l1-candidates/
+!/scratch/l1-ranking/
+!/scratch/body-index-proto/
+!/scratch/candidate-proto/
+!/scratch/ordering-proto/
+!/scratch/rerank-proto/
+!/scratch/h-replay/
+!/scratch/g-replay/
+!/scratch/heldout/
+!/scratch/heldout-g/
+!/scratch/heldout-h/
+!/scratch/holdout/
+!/scratch/sub211/
+# Materialized corpora, stores and projections stay out (18 GB) — regenerable
+# from the pinned segment; only the authored scripts and their JSON results go in.
+/scratch/**/work/
+/scratch/**/input/
+/scratch/**/corpus/
+/scratch/**/stores/
+/scratch/**/projection/
+/scratch/**/generations/
+/scratch/**/pool/
+/scratch/**/pools/
+/scratch/**/repos/
+/scratch/**/trees/
+/scratch/w-a/
+/scratch/w-c/
+/scratch/repro-rb-*/
 /scratch/**/*.sqlite3
+/scratch/**/*.sqlite3-wal
+/scratch/**/*.sqlite3-shm
+/scratch/**/*.html
+/scratch/**/*.lock
+/scratch/**/GRAPH_REPORT.md
 
 # Backup / merge / patch debris must never enter history.
 *.bak

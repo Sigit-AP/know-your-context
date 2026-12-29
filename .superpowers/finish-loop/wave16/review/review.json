@@ -1,0 +1,46 @@
+{
+  "overall": "PASS-WITH-CONCERNS",
+  "items": {
+    "A": "PASS",
+    "B": "PASS",
+    "C": "PASS",
+    "D": "PASS",
+    "E": "CONCERN",
+    "F": "PASS",
+    "G": "CONCERN",
+    "H": "PASS"
+  },
+  "counts": {"PASS": 6, "CONCERN": 2, "FAIL": 0},
+  "required_changes": [
+    "Re-pin line references at build time: dirty tree moved after plan-writing (store.py/pipeline.py mtime 17:25-17:28 > plan 17:15); coordinator should re-pin or amend the G10 dirty digest (now 17 files +711/-202 vs frozen 15 files +610/-165). Correct secondary citations: adjacency store.py:2181-2187 -> 2224-2247; symbols_for_file -> symbols_in_path store.py:2019-2021; _collect_proposal_nodes pipeline.py:1480-1513 -> 1480-1529; _primary_suggestions :1515-1569 -> 1531-1585.",
+    "Fix F2 rollback section: exception is SchemaVersionTooNew at store.py:785-787 (not SchemaStateError at 766-768); SUPPORTED_DOWN_TARGETS is schema_migrations.py:60 (not :65); rollback_to def is :359 (not :346).",
+    "Specify the VACUUM fallback mechanically or strike it: VACUUM cannot run inside the _migrate_v8 transaction; fallback must run post-commit outside the transaction or use the ops/lifecycle.py VACUUM INTO staging pattern, fresh stores only.",
+    "Make the v8 dispatch edit explicit: extend _apply_v5_and_v6 (store.py:835-845) to call _check_v8_objects(conn, recorded) and `if SCHEMA_VERSION >= 8 and recorded == 7: self._migrate_v8(conn)`, mirroring the v7 pair at :843-845.",
+    "Preserve PEP 758 parenthesis-less multi-except semantics in Part B rewrites (pipeline.py:1491/1516/1528/1553): keep exact exception sets per site; tooling must not rewrite the syntax."
+  ],
+  "independent_probe_recomputation": {
+    "f2_3index_combo_drop_vacuum": {
+      "source_copy": "/tmp/l3review/k.sqlite3 from /root/.hermes/cache/scratch/g11-wave12/kyc/rep1/L1-kyc/kyc.sqlite3 (read-only source)",
+      "before_bytes": 1712128,
+      "after_bytes": 1462272,
+      "delta_bytes": 249856,
+      "after_mib": 1.3945,
+      "matches_plan_probe": true,
+      "row_counts_unchanged": {"files": 45, "symbols": 2069, "graph_edges": 2227, "unresolved_refs": 1279},
+      "pragmas": {"auto_vacuum": 0, "freelist_before": 7, "page_count": 418}
+    },
+    "f2_drop_without_vacuum": {
+      "file_bytes_unchanged": 1712128,
+      "freelist_after": 43,
+      "confirms_risk_1": true
+    },
+    "f1_import_ladder": {
+      "bare_mb": 11.2,
+      "after_pipeline_import_mb": 51.2,
+      "pypdf_family_modules": 74,
+      "markdown_path_references_pdfreader": false,
+      "matches_plan_probe": true
+    }
+  },
+  "freeze_integrity_note": "Current dirty tree (17 modified files, +711/-202) no longer matches the G10 freeze record (15 files, +610/-165); tree shifted again after plan-writing. Loop-hygiene issue for the coordinator, not a plan defect."
+}

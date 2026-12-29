@@ -1,0 +1,70 @@
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.prefix, expected /root/know-your-context/.venv, got /root/know-your-context/scratch/rerank-proto/../../.venv
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.exec_prefix, expected /root/know-your-context/.venv, got /root/know-your-context/scratch/rerank-proto/../../.venv
+== out-of-fold MRR@10 by fold seed (feature set x seed)
+set                    20261129           7          13         101        2024
+store_only               0.3829      0.3859      0.3859      0.3865      0.3843
+query_only               0.3817      0.3800      0.3846      0.3751      0.3857
+all_no_rank_prior        0.3817      0.3747      0.3782      0.3777      0.3801
+all                      0.3670      0.3599      0.3732      0.3638      0.3739
+
+== L2 sensitivity at the declared seed (MRR@10)
+set                  L2=0.1      L2=1.0      L2=10.0   
+store_only               0.3829      0.3829      0.3844
+query_only               0.3818      0.3817      0.3828
+all                      0.3670      0.3670      0.3668
+
+== head-to-head, per feature set (Holm over 4 cells per set)
+-- store_only
+   codegraph  mrr@10   0.3829 vs 0.3626  delta=+0.0203  cliff=+0.0365  p=0.268  holm=0.268
+   codegraph  ndcg@10  0.4909 vs 0.4623  delta=+0.0285  cliff=+0.0365  p=0.0794  holm=0.159
+   graphify   mrr@10   0.3829 vs 0.3532  delta=+0.0296  cliff=+0.0619  p=0.0508  holm=0.152
+   graphify   ndcg@10  0.4909 vs 0.4465  delta=+0.0443  cliff=+0.0619  p=0.00433  holm=0.0173
+-- query_only
+   codegraph  mrr@10   0.3817 vs 0.3626  delta=+0.0191  cliff=+0.0302  p=0.404  holm=0.404
+   codegraph  ndcg@10  0.4896 vs 0.4623  delta=+0.0273  cliff=+0.0302  p=0.143  holm=0.328
+   graphify   mrr@10   0.3817 vs 0.3532  delta=+0.0285  cliff=+0.0563  p=0.109  holm=0.328
+   graphify   ndcg@10  0.4896 vs 0.4465  delta=+0.0431  cliff=+0.0563  p=0.00922  holm=0.0369
+-- all_no_rank_prior
+   codegraph  mrr@10   0.3817 vs 0.3626  delta=+0.0191  cliff=+0.0319  p=0.311  holm=0.311
+   codegraph  ndcg@10  0.4897 vs 0.4623  delta=+0.0274  cliff=+0.0319  p=0.108  holm=0.216
+   graphify   mrr@10   0.3817 vs 0.3532  delta=+0.0285  cliff=+0.0577  p=0.0522  holm=0.157
+   graphify   ndcg@10  0.4897 vs 0.4465  delta=+0.0432  cliff=+0.0577  p=0.00357  holm=0.0143
+-- all
+   codegraph  mrr@10   0.3670 vs 0.3626  delta=+0.0044  cliff=+0.0059  p=0.943  holm=0.943
+   codegraph  ndcg@10  0.4780 vs 0.4623  delta=+0.0157  cliff=+0.0059  p=0.417  holm=0.917
+   graphify   mrr@10   0.3670 vs 0.3532  delta=+0.0137  cliff=+0.0332  p=0.306  holm=0.917
+   graphify   ndcg@10  0.4780 vs 0.4465  delta=+0.0315  cliff=+0.0332  p=0.0354  holm=0.141
+
+== full-data coefficients (standardised features), feature set `all`
+   in_pool                -0.1627   (std 0.2169)
+   indeg_norm             +0.1617   (std 0.1839)
+   degree_norm            +0.1570   (std 0.3470)
+   import_pos             +0.1486   (std 0.1626)
+   rank_inv               +0.1391   (std 0.2935)
+   seg_token_cov          -0.1098   (std 0.1788)
+   name_len               -0.0995   (std 7.1362)
+   path_depth             -0.0940   (std 1.2543)
+   body_call              +0.0780   (std 0.4006)
+   is_class               +0.0659   (std 0.4987)
+   stem_in_query          +0.0433   (std 0.0304)
+   body_use               +0.0267   (std 0.2509)
+   module_imported        +0.0265   (std 0.2999)
+   syms_in_file           -0.0237   (std 13.3370)
+   is_function            +0.0225   (std 0.4739)
+   is_constant            -0.0170   (std 0.2614)
+   body_attr              +0.0165   (std 0.2419)
+   kind_bonus             -0.0107   (std 0.2279)
+   is_method              +0.0000   (std 1.0000)
+   name_token_cov         +0.0000   (std 1.0000)
+   name_exact_in_query    +0.0000   (std 1.0000)
+
+== one-feature reference rankers (no fitting, MRR@10)
+   body_use               0.3858
+   name_exact_in_query    0.3535
+   kind_bonus             0.3385
+   degree_norm            0.3824
+   in_pool                0.3519
+
+== how much of the 0.48 gap the best declared set closes
+   baseline 0.3535  reranked 0.3829  ceiling 0.8347
+   closed +0.0294 of 0.4812 headroom = 6.1%

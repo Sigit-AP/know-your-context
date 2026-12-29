@@ -1,0 +1,2082 @@
+{
+  "schema": "kyc.finish-loop.cli-contracts.v1",
+  "generated_at": "2026-11-25T06:38:54.774662+00:00",
+  "wave": "wave-1 CLI contract artifact (delivered under wave2/ because wave1 was left unwritten)",
+  "repo": {
+    "root": "/root/know-your-context",
+    "head": "4064f32e9e79abe3ca0e9195f4373511894faf60",
+    "dirty": true,
+    "note": "dirty tree observed (untracked bench/ and docs/plans/); no file in this artifact was committed or staged"
+  },
+  "probe_policy": {
+    "allowed": [
+      "--version",
+      "--help",
+      "help <cmd>",
+      "<cmd> --help",
+      "status/health/metrics/diagnose with an isolated temp store"
+    ],
+    "forbidden_and_avoided": [
+      "ingest/index/extract against any corpus",
+      "any query against a real corpus",
+      "source execution of upstream trees",
+      "package installs",
+      "git mutations",
+      "benchmarks"
+    ],
+    "dry_run": "not advertised by any of the three products (grep -ci 'dry.run' over all captured help = 0), so none was attempted",
+    "timeouts_used_s": [
+      20,
+      30,
+      60
+    ],
+    "isolation": "behavioural probes ran in a throwaway temp dir with explicit --store/--output-root; the directory was removed afterwards, so nothing was written into the repo"
+  },
+  "products": {
+    "kyc": {
+      "product": "know-your-context (KYC)",
+      "resolved_executable": "/root/know-your-context/.venv/bin/know-your-context",
+      "runnable": true,
+      "resolution": {
+        "on_path": false,
+        "command_v_argv": [
+          "bash",
+          "-lc",
+          "command -v know-your-context"
+        ],
+        "command_v_exit_code": 1,
+        "command_v_stdout": "",
+        "conclusion": "NOT_ON_PATH; runnable only by absolute venv path",
+        "evidence": [
+          "command -v know-your-context -> exit 1, empty stdout",
+          "installed dist-info: /root/know-your-context/.venv/lib/python3.14/site-packages/know_your_context-0.3.0.dist-info",
+          "entry point (importlib.metadata console_scripts): know-your-context = know_your_context.cli:main",
+          "venv script shebang: #!/root/know-your-context/.venv/bin/python"
+        ]
+      },
+      "version": {
+        "argv": [
+          "/root/know-your-context/.venv/bin/know-your-context",
+          "--version"
+        ],
+        "stdout": "know-your-context 0.3.0",
+        "stderr": "",
+        "exit_code": 0,
+        "timeout_s": 30,
+        "duration_ms": 149,
+        "status": "OBSERVED"
+      },
+      "help": {
+        "argv": [
+          "/root/know-your-context/.venv/bin/know-your-context",
+          "--help"
+        ],
+        "first_line": "usage: know-your-context [-h] [--version] [--store STORE]",
+        "exit_code": 0,
+        "timeout_s": 30,
+        "duration_ms": 158,
+        "status": "OBSERVED",
+        "full_text_captured_at": "scratch cli-contracts/kyc-help.txt (probe re-runs reproduce it)"
+      },
+      "subcommand_count": 48,
+      "subcommands": [
+        {
+          "name": "query",
+          "purpose_verbatim": "knowledge.query",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "query",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context query [-h] [--projection-wait-seconds SECONDS]"
+        },
+        {
+          "name": "get-node",
+          "purpose_verbatim": "knowledge.get_node",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "get-node",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context get-node [-h] [payload]"
+        },
+        {
+          "name": "get-subtree",
+          "purpose_verbatim": "knowledge.get_subtree",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "get-subtree",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context get-subtree [-h] [payload]"
+        },
+        {
+          "name": "log-event",
+          "purpose_verbatim": "knowledge.log_event",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "log-event",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context log-event [-h] [payload]"
+        },
+        {
+          "name": "record-outcome",
+          "purpose_verbatim": "knowledge.record_outcome",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "record-outcome",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context record-outcome [-h] [payload]"
+        },
+        {
+          "name": "evaluate",
+          "purpose_verbatim": "knowledge.evaluate",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "evaluate",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context evaluate [-h] [payload]"
+        },
+        {
+          "name": "review",
+          "purpose_verbatim": "knowledge.review",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "review",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context review [-h] [payload]"
+        },
+        {
+          "name": "propose-improvement",
+          "purpose_verbatim": "knowledge.propose_improvement",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "propose-improvement",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context propose-improvement [-h] [payload]"
+        },
+        {
+          "name": "apply-improvement",
+          "purpose_verbatim": "knowledge.apply_improvement",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "apply-improvement",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context apply-improvement [-h] [payload]"
+        },
+        {
+          "name": "rollback",
+          "purpose_verbatim": "knowledge.rollback",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "rollback",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context rollback [-h] [payload]"
+        },
+        {
+          "name": "path",
+          "purpose_verbatim": "knowledge.path",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "path",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context path [-h] [payload]"
+        },
+        {
+          "name": "explain",
+          "purpose_verbatim": "knowledge.explain",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "explain",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context explain [-h] [payload]"
+        },
+        {
+          "name": "affected",
+          "purpose_verbatim": "knowledge.affected",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "affected",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context affected [-h] [payload]"
+        },
+        {
+          "name": "god-nodes",
+          "purpose_verbatim": "knowledge.god_nodes",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "god-nodes",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context god-nodes [-h] [payload]"
+        },
+        {
+          "name": "rebuild",
+          "purpose_verbatim": "ops: rebuild",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "rebuild",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context rebuild [-h] [payload]"
+        },
+        {
+          "name": "backup",
+          "purpose_verbatim": "ops: backup",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "backup",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context backup [-h] [payload]"
+        },
+        {
+          "name": "restore",
+          "purpose_verbatim": "ops: restore",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "restore",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context restore [-h] [payload]"
+        },
+        {
+          "name": "health",
+          "purpose_verbatim": "ops: health",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "health",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context health [-h] [payload]"
+        },
+        {
+          "name": "relearn-scan",
+          "purpose_verbatim": "ops: relearn_scan",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "relearn-scan",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context relearn-scan [-h] [payload]"
+        },
+        {
+          "name": "relearn-status",
+          "purpose_verbatim": "ops: relearn_status",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "relearn-status",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context relearn-status [-h] [payload]"
+        },
+        {
+          "name": "relearn-preview",
+          "purpose_verbatim": "ops: relearn_preview",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "relearn-preview",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context relearn-preview [-h] [payload]"
+        },
+        {
+          "name": "relearn-apply",
+          "purpose_verbatim": "ops: relearn_apply",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "relearn-apply",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context relearn-apply [-h] [payload]"
+        },
+        {
+          "name": "serve",
+          "purpose_verbatim": "run the persistent local API server",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "serve",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context serve [-h] [--socket SOCKET | --http HTTP]"
+        },
+        {
+          "name": "daemon",
+          "purpose_verbatim": "superpower: inspect or stop the daemon bound to",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "daemon",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context daemon [-h] [--force] {status,stop}"
+        },
+        {
+          "name": "capability",
+          "purpose_verbatim": "ops: issue, revoke and list per-agent capability",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "capability",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context capability [-h] {issue,revoke,list} ..."
+        },
+        {
+          "name": "export",
+          "purpose_verbatim": "ops: write export artifacts from the active generation",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "export",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context export [-h] [--formats FORMATS] [--out OUT]"
+        },
+        {
+          "name": "analytics",
+          "purpose_verbatim": "ops: write analytics artifacts from the active",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "analytics",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context analytics [-h] [--modules FORMATS] [--out OUT]"
+        },
+        {
+          "name": "report",
+          "purpose_verbatim": "ops: build the composite graph analysis report from",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "report",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context report [-h] [--format {json,markdown}] [--out OUT]"
+        },
+        {
+          "name": "debt",
+          "purpose_verbatim": "ops: knowledge debt queue — list, report (burn-down),",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "debt",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context debt [-h] {list,report,propose} ..."
+        },
+        {
+          "name": "codeintel",
+          "purpose_verbatim": "ops: deep code-intelligence graph queries (not a",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "codeintel",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context codeintel [-h]"
+        },
+        {
+          "name": "config",
+          "purpose_verbatim": "ops: inspect the layered operational configuration",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "config",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context config [-h] [--config FILE]"
+        },
+        {
+          "name": "metrics",
+          "purpose_verbatim": "ops: collect operational metrics over the store and",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "metrics",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context metrics [-h] [--format {json,markdown}]"
+        },
+        {
+          "name": "diagnose",
+          "purpose_verbatim": "ops: run the read-only self-check; exit 0 when no",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "diagnose",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context diagnose [-h] [--format {json,markdown}]"
+        },
+        {
+          "name": "lifecycle",
+          "purpose_verbatim": "ops: health history, retention pruning and safe store",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "lifecycle",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context lifecycle [-h]"
+        },
+        {
+          "name": "doctor",
+          "purpose_verbatim": "ops: deep environment/dependency/permission/integrity/",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "doctor",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context doctor [-h] [--format {json,markdown}]"
+        },
+        {
+          "name": "migrate",
+          "purpose_verbatim": "ops: inspect/plan/apply schema migrations;",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "migrate",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context migrate [-h] {plan,apply,export,import,verify} ..."
+        },
+        {
+          "name": "watchtower",
+          "purpose_verbatim": "ops: aggregate the status of many stores into one",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "watchtower",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context watchtower [-h] [--target NAME=PATH]"
+        },
+        {
+          "name": "webview",
+          "purpose_verbatim": "ops: open the loopback-only token-authenticated web",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "webview",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context webview [-h] [--port PORT] [--no-open] [--serve-once]"
+        },
+        {
+          "name": "setup",
+          "purpose_verbatim": "ops: first-run install — init store, probe hardware,",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "setup",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context setup [-h] [--no-webview] [--port PORT] [--hold]"
+        },
+        {
+          "name": "ingest",
+          "purpose_verbatim": "ops: ingest a file or directory into the v3 ingestion",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "ingest",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context ingest [-h] [--incremental] [--no-incremental]"
+        },
+        {
+          "name": "apply-ingest",
+          "purpose_verbatim": "ops: apply the ingested code index to the knowledge",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "apply-ingest",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context apply-ingest [-h] [--domain DOMAIN]"
+        },
+        {
+          "name": "ingest-file",
+          "purpose_verbatim": "knowledge.ingest_file: ingest one file under the",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "ingest-file",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context ingest-file [-h] [--token-budget TOKEN_BUDGET] path"
+        },
+        {
+          "name": "ingest-directory",
+          "purpose_verbatim": "knowledge.ingest_directory: ingest a directory under",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "ingest-directory",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context ingest-directory [-h] [--recursive] [--no-recursive]"
+        },
+        {
+          "name": "submit-extraction",
+          "purpose_verbatim": "knowledge.submit_extraction: submit an external",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "submit-extraction",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context submit-extraction [-h] [payload]"
+        },
+        {
+          "name": "extraction",
+          "purpose_verbatim": "contract v4 review surface: review/approve/reject",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "extraction",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context extraction [-h] {review,approve,reject} ..."
+        },
+        {
+          "name": "provenance",
+          "purpose_verbatim": "verify the 5-link extraction provenance chain of a",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "provenance",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context provenance [-h] {verify} ..."
+        },
+        {
+          "name": "watch",
+          "purpose_verbatim": "ops: poll a directory and incrementally ingest changes",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "watch",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context watch [-h] [--interval INTERVAL] [--once]"
+        },
+        {
+          "name": "lease",
+          "purpose_verbatim": "ops: node leases for multi-agent write coordination",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "lease",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: know-your-context lease [-h] {list,acquire,release,force-release} ..."
+        }
+      ],
+      "command_shapes": {
+        "index_or_ingest_directory": {
+          "shape": "{exe} --store <state>/kyc.sqlite3 --output-root <state>/projection ingest <corpus_dir> --apply --json",
+          "status": "INFERRED_FROM_HELP",
+          "help_argv": [
+            "/root/know-your-context/.venv/bin/know-your-context",
+            "ingest",
+            "--help"
+          ],
+          "help_exit_code": 0,
+          "verbatim_help_fragments": [
+            "path                  file or directory to ingest (the ingestion root)",
+            "--json                print the canonical JSON report",
+            "--apply               after ingesting, apply the code index to the knowledge graph and rebuild the projection (the official ingest → apply → query path)"
+          ],
+          "notes": "`ingest` is the ops command with --apply for the documented ingest → apply → query path. Proposal-only variant per contract v3: `ingest-directory <path>` (no --store isolation flag of its own; uses the root --store).",
+          "alternative_proposal_only_shape": "{exe} --store <state>/kyc.sqlite3 ingest-directory <corpus_dir> --recursive --max-files N",
+          "not_run_reason": "ingest is a mutation; the probe policy allowed metadata commands only"
+        },
+        "query_symbol_or_text": {
+          "shape": "{exe} --store <state>/kyc.sqlite3 --output-root <state>/projection query '{\"purpose\":\"<text>\",\"token_budget\":256}'",
+          "status": "OBSERVED",
+          "observed_probe": "kyc.query.observed",
+          "observed_exit_code": 0,
+          "observed_stdout": "{\"access_only\":false,\"audit_event_id\":\"e0f829c559b94961b1a1fc0aea1881b2\",\"candidates\":[],\"confidence\":\"0.000000000000\",\"estimated_tokens\":120,\"knowledge_payload_tokens\":0,\"node_versions\":{},\"projection_version\":\"gen-54322bcc14aa2516a5ecdae1\",\"provenance\":[],\"recommendations\":{\"best_actions\":[],\"recommendations\":[],\"unnecessary_actions\":[]},\"required_knowledge_watermark\":0,\"results\":[],\"routing\":\"no_match\",\"source_knowledge_high_watermark\":0,\"stale\":false,\"truncated\":false}",
+          "notes": "query takes a JSON payload (not a free-text argv token). Required fields: purpose, token_budget; omitted payload -> VALIDATION_ERROR exit 2 (observed). Payload contract: QueryRequest in src/know_your_context/contracts.py (purpose, domain, context_tags, token_budget, access_only, depth 1-6, mode bfs|dfs, relation_allowlist, max_nodes, max_edges).",
+          "symbol_query_shape_inferred": "{exe} codeintel callers-of <symbol> [--file PATH] [--depth N] [--limit N]",
+          "symbol_query_status": "INFERRED_FROM_HELP",
+          "symbol_query_help_exit_code": 0
+        },
+        "stats_status": {
+          "shape": "{exe} --store <state>/kyc.sqlite3 health   |   ... metrics   |   ... diagnose",
+          "status": "OBSERVED",
+          "observed_probes": [
+            "kyc.health.observed",
+            "kyc.metrics.observed",
+            "kyc.diagnose.observed"
+          ],
+          "observed_exit_codes": {
+            "health": 0,
+            "metrics": 0,
+            "diagnose": 0
+          },
+          "observed_stdout_heads": {
+            "health": "{\"checks\":{\"chain\":true,\"migrations\":true,\"no_stale_journals\":true,\"projection_present\":true,\"projection_watermark\":true,\"publish_capacity\":true,\"store_select\":true},\"details\":{\"chain_checked_events\":1,\"migrations_applie",
+            "metrics": "{\"counts\":{\"audit_events\":1,\"domain_events\":0,\"event_high_watermark\":1,\"events_total\":1,\"evidence_items\":0,\"journals_complete\":1,\"journals_in_progress\":0,\"journals_stale\":0,\"knowledge_high_watermark\":0,\"latency_rows_excl",
+            "diagnose": "{\"checked\":[\"file_permissions\",\"hash_chain\",\"manifest_load\",\"manifest_vs_disk\",\"migrations\",\"projection_pointer\",\"publish_capacity\",\"stale_journals\",\"store_select\",\"validator\",\"watermark_consistency\"],\"error_count\":0,\"fi"
+          },
+          "notes": "No `status` or `stats` verb exists (grep of --help: 0 matches). health/metrics/diagnose are the status surface and all emit JSON to stdout with exit 0."
+        }
+      },
+      "corpus_and_state": {
+        "corpus_dir_as_argument": true,
+        "requires_global_index": false,
+        "state_location": "SQLite event store at --store (default $KNOW_YOUR_CONTEXT_STORE or ./know-your-context.sqlite3) plus projection dir at --output-root (default ./know-your-context-projection)",
+        "isolation_verdict": "FULLY_REDIRECTABLE",
+        "evidence": [
+          "--help: --store STORE path to the SQLite event store (default: $KNOW_YOUR_CONTEXT_STORE or know-your-context.sqlite3)",
+          "--help: --output-root OUTPUT_ROOT projection output directory",
+          "DEFAULT_STORE_PATH = \"know-your-context.sqlite3\"; DEFAULT_OUTPUT_ROOT = \"know-your-context-projection\" (src/know_your_context/cli.py)",
+          "observed: query/health/metrics/diagnose all ran with --store/--output-root inside a throwaway temp dir, exit 0",
+          "containment note: ingest-file/ingest-directory resolve against the process CWD as the ingestion root (cli.py run_ingest_verb(ingestion_root=os.getcwd())); the `ingest` verb resolves the given path directly with no CWD containment (ingest/pipeline.py _resolve_root)"
+        ]
+      },
+      "network": {
+        "touches_network": false,
+        "verdict": "NO_NETWORK_IN_INGEST_OR_QUERY_PATH",
+        "evidence": [
+          "zero requests/httpx/aiohttp imports in the package (grep -rl over src/know_your_context: count 0)",
+          "no urllib.request / http.client imports in ingest/, extraction/, resolve/, projection/",
+          "socket usage is AF_UNIX IPC + loopback only: http_api.py:1919 socket.socket(socket.AF_UNIX, ...), serve/webview.py DEFAULT_HOST_ALLOWLIST = (\"localhost\", \"127.0.0.1\", \"::1\")",
+          "runtime_guard.SocketGuard denies outbound AF_INET/AF_INET6 connect/connect_ex/sendto/sendmsg while leaving AF_UNIX usable (src/know_your_context/runtime_guard.py)"
+        ]
+      },
+      "probe_timeouts": [
+        30
+      ],
+      "nonzero_exit_probes": [
+        {
+          "argv": [
+            "bash",
+            "-lc",
+            "command -v know-your-context"
+          ],
+          "exit_code": 1,
+          "timeout_s": 20,
+          "duration_ms": 12,
+          "stdout_tail": "",
+          "stderr_tail": ""
+        }
+      ]
+    },
+    "graphify": {
+      "product": "Graphify",
+      "resolved_executable": "/usr/local/bin/graphify",
+      "runnable": true,
+      "resolution": {
+        "on_path": true,
+        "command_v_argv": [
+          "bash",
+          "-lc",
+          "command -v graphify"
+        ],
+        "command_v_exit_code": 0,
+        "command_v_stdout": "/usr/local/bin/graphify",
+        "conclusion": "ON_PATH; /usr/local/bin/graphify is a symlink to /opt/graphify-venv/bin/graphify, a console script (#!/opt/graphify-venv/bin/python3, from graphify.__main__ import main)",
+        "evidence": [
+          "command -v graphify -> /usr/local/bin/graphify (exit 0)",
+          "ls -la: /usr/local/bin/graphify -> /opt/graphify-venv/bin/graphify",
+          "console script shebang: #!/opt/graphify-venv/bin/python3; body: from graphify.__main__ import main"
+        ],
+        "upstream_repo": "/root/src/graphify",
+        "upstream_commit_observed_by_existing_preflight": "10130e79ed9caf8f60d998073e097531eaa1a395"
+      },
+      "version": {
+        "argv": [
+          "/usr/local/bin/graphify",
+          "--version"
+        ],
+        "stdout": "graphify 0.9.91",
+        "stderr": "",
+        "exit_code": 0,
+        "timeout_s": 30,
+        "duration_ms": 136,
+        "status": "OBSERVED"
+      },
+      "help": {
+        "argv": [
+          "/usr/local/bin/graphify",
+          "--help"
+        ],
+        "first_line": "Usage: graphify <command>",
+        "exit_code": 0,
+        "timeout_s": 30,
+        "duration_ms": 218,
+        "status": "OBSERVED",
+        "full_text_captured_at": "scratch cli-contracts/graphify-help.txt",
+        "help_convention": "subcommands have NO working --help: most print \"Run 'graphify --help' for full usage.\" (exit 0) and some execute instead (query/explain path exit 1). There is no `graphify help` subcommand (exit 1: unknown command 'help')."
+      },
+      "subcommand_count": 46,
+      "subcommands": [
+        {
+          "name": "install",
+          "purpose_verbatim": "copy skill to platform config dir (claude|windows|codebuddy|codex|opencode|aider|amp|agents|claw|droid|trae|trae-cn|gemini|cursor|antigravity|hermes|kiro|pi|devin)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "install",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: graphify install [--project] [--strict] [--platform P|P]"
+        },
+        {
+          "name": "uninstall",
+          "purpose_verbatim": "remove graphify from all detected platforms in one shot",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "uninstall",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 1,
+          "subcommand_help_first_line": "error: unknown uninstall option '--help'"
+        },
+        {
+          "name": "path",
+          "purpose_verbatim": "shortest path between two nodes in graph.json",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "path",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 1,
+          "subcommand_help_first_line": "Usage: graphify path \"<source>\" \"<target>\" [--graph path] [--directed|--undirected]"
+        },
+        {
+          "name": "explain",
+          "purpose_verbatim": "plain-language explanation of a node and its neighbors",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "explain",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 1,
+          "subcommand_help_first_line": "error: graph file not found: /tmp/graphify-out/graph.json"
+        },
+        {
+          "name": "diagnose",
+          "purpose_verbatim": "report same-endpoint edge collapse risk in graph.json",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "diagnose",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "clone",
+          "purpose_verbatim": "clone a GitHub repo locally and print its path for /graphify",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "clone",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "merge-driver",
+          "purpose_verbatim": "git merge driver: union-merge two graph.json files (set up via hook install)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "merge-driver",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "merge-graphs",
+          "purpose_verbatim": "merge two or more graph.json files into one cross-repo graph",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "merge-graphs",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "add",
+          "purpose_verbatim": "fetch a URL and save it to ./raw, then update the graph",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "add",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "watch",
+          "purpose_verbatim": "watch a folder and rebuild the graph on code changes",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "watch",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "update",
+          "purpose_verbatim": "re-extract code files and update the graph (no LLM needed)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "update",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "cluster-only",
+          "purpose_verbatim": "rerun clustering on an existing graph.json and regenerate report",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "cluster-only",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "label",
+          "purpose_verbatim": "(re)name communities with the configured LLM backend, regenerate report",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "label",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "query",
+          "purpose_verbatim": "BFS traversal of graph.json for a question",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "query",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 1,
+          "subcommand_help_first_line": "error: graph file not found: /tmp/graphify-out/graph.json"
+        },
+        {
+          "name": "affected",
+          "purpose_verbatim": "reverse traversal to find nodes impacted by X",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "affected",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "god-nodes",
+          "purpose_verbatim": "list the most connected nodes (architectural hubs)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "god-nodes",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "prs",
+          "purpose_verbatim": "PR dashboard: CI state, review status, worktree mapping",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "prs",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "save-result",
+          "purpose_verbatim": "save a Q&A result to graphify-out/memory/ for graph feedback loop",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "save-result",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "usage: graphify save-result [-h] --question QUESTION [--answer ANSWER]"
+        },
+        {
+          "name": "reflect",
+          "purpose_verbatim": "aggregate graphify-out/memory/ outcomes into a deterministic lessons doc",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "reflect",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "check-update",
+          "purpose_verbatim": "check needs_update flag and notify if semantic re-extraction is pending (cron-safe)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "check-update",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "tree",
+          "purpose_verbatim": "emit a D3 v7 collapsible-tree HTML for graph.json",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "tree",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "extract",
+          "purpose_verbatim": "headless full extraction (AST + semantic LLM) for CI/scripts",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "extract",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "provider",
+          "purpose_verbatim": "manage custom LLM providers",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "provider",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "global",
+          "purpose_verbatim": "add/update a project graph in the global graph (~/.graphify/global-graph.json)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "global",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "benchmark",
+          "purpose_verbatim": "measure token reduction vs naive full-corpus approach",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "benchmark",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "export",
+          "purpose_verbatim": "emit interactive graph.html [--graph PATH] [--labels PATH] [--node-limit N] [--no-viz]",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "export",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "hook",
+          "purpose_verbatim": "install post-commit/post-checkout/post-merge git hooks (all platforms)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "hook",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "gemini",
+          "purpose_verbatim": "write GEMINI.md section + BeforeTool hook (Gemini CLI)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "gemini",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "cursor",
+          "purpose_verbatim": "write .cursor/rules/graphify.mdc (Cursor)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "cursor",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "claude",
+          "purpose_verbatim": "write graphify section to CLAUDE.md + PreToolUse hook (Claude Code)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "claude",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "codebuddy",
+          "purpose_verbatim": "write graphify section to CODEBUDDY.md + PreToolUse hook (CodeBuddy)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "codebuddy",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "codex",
+          "purpose_verbatim": "write graphify section to AGENTS.md (Codex)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "codex",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "opencode",
+          "purpose_verbatim": "write graphify section to AGENTS.md + tool.execute.before plugin (OpenCode)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "opencode",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "kilo",
+          "purpose_verbatim": "install native Kilo skill + command + AGENTS.md + .kilo plugin",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "kilo",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "aider",
+          "purpose_verbatim": "write graphify section to AGENTS.md (Aider)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "aider",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "copilot",
+          "purpose_verbatim": "copy graphify skill to ~/.copilot/skills (GitHub Copilot CLI)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "copilot",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "vscode",
+          "purpose_verbatim": "configure VS Code Copilot Chat (skill + .github/copilot-instructions.md)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "vscode",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "claw",
+          "purpose_verbatim": "write graphify section to AGENTS.md (OpenClaw)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "claw",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "droid",
+          "purpose_verbatim": "write graphify section to AGENTS.md (Factory Droid)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "droid",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "trae",
+          "purpose_verbatim": "write graphify section to AGENTS.md (Trae)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "trae",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "trae-cn",
+          "purpose_verbatim": "write graphify section to AGENTS.md (Trae CN)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "trae-cn",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "antigravity",
+          "purpose_verbatim": "write .agents/rules + .agents/workflows + skill (Google Antigravity)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "antigravity",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "hermes",
+          "purpose_verbatim": "write skill to ~/.hermes/skills/graphify/ (Hermes)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "hermes",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "kiro",
+          "purpose_verbatim": "write skill to .kiro/skills/graphify/ + steering file (Kiro IDE/CLI)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "kiro",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "pi",
+          "purpose_verbatim": "write skill to ~/.pi/agent/skills/graphify/ (Pi coding agent)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "pi",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        },
+        {
+          "name": "devin",
+          "purpose_verbatim": "write skill to ~/.config/devin/skills/graphify/ (Devin CLI)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/usr/local/bin/graphify",
+            "devin",
+            "--help"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Run 'graphify --help' for full usage."
+        }
+      ],
+      "command_shapes": {
+        "index_or_ingest_directory": {
+          "shape": "graphify extract <corpus_dir> --code-only --out <state_outside_corpus>",
+          "status": "INFERRED_FROM_HELP",
+          "help_argv": [
+            "/usr/local/bin/graphify",
+            "extract",
+            "--help"
+          ],
+          "help_exit_code": 0,
+          "subcommand_help_output": "Run 'graphify --help' for full usage.",
+          "verbatim_help_fragments": [
+            "extract <path>          headless full extraction (AST + semantic LLM) for CI/scripts",
+            "--code-only             index code (local AST, no API key) and skip doc/paper/image files",
+            "--out DIR, --output DIR output dir (default: <path>); writes <DIR>/graphify-out/"
+          ],
+          "notes": "extract writes <out_root>/graphify-out/ where out_root = --out or the corpus dir itself (cli.py: out_root = out_dir.resolve() if out_dir else target). PASS --out to keep the corpus immutable; otherwise graphify-out/ lands inside the corpus.",
+          "incremental_shape": "graphify update <corpus_dir>  (re-extract code files, no LLM needed; needs an existing graph)",
+          "not_run_reason": "extract is a mutation; metadata-only probe policy"
+        },
+        "query_symbol_or_text": {
+          "shape": "graphify query \"<question>\" --graph <out_root>/graphify-out/graph.json",
+          "status": "INFERRED_FROM_HELP",
+          "observed_probe": "graphify.query.no_graph",
+          "observed_exit_code": 1,
+          "observed_stderr": "error: graph file not found: <ISOLATED_TMP>/graphify-out/graph.json",
+          "verbatim_help_fragments": [
+            "query \"<question>\"       BFS traversal of graph.json for a question",
+            "--graph <path>          path to graph.json (default graphify-out/graph.json)",
+            "query, path and explain exit 0 with an answer, 3 when a name is ambiguous"
+          ],
+          "symbol_query_shapes": [
+            "graphify explain \"X\" --graph <graph.json>",
+            "graphify path \"A\" \"B\" --graph <graph.json>",
+            "graphify affected \"X\" --graph <graph.json>"
+          ],
+          "notes": "Query needs an existing graph.json; with none present it exits 1 (observed error: graph file not found)."
+        },
+        "stats_status": {
+          "shape": "UNSUPPORTED",
+          "status": "UNSUPPORTED",
+          "evidence": [
+            "no status/stats/report verb in `graphify --help` (grep -iE '^  (report|stats|status|info)' -> 0 matches)",
+            "dispatch table in graphify/cli.py has no status/stats branch"
+          ],
+          "nearest_equivalents_verbatim": [
+            "god-nodes               list the most connected nodes (architectural hubs)",
+            "benchmark [graph.json]  measure token reduction vs naive full-corpus approach",
+            "diagnose multigraph    report same-endpoint edge collapse risk in graph.json"
+          ],
+          "practical_substitute": "graphify god-nodes --graph <graph.json> --json   (INFERRED_FROM_HELP)"
+        }
+      },
+      "corpus_and_state": {
+        "corpus_dir_as_argument": true,
+        "requires_global_index": false,
+        "state_location": "<out_root>/graphify-out/ (graph.json, manifest, labels). A global graph exists only with --global (~/.graphify/global-graph.json); not used by default.",
+        "isolation_verdict": "REDIRECTABLE_VIA_--out_BUT_DEFAULTS_INSIDE_CORPUS",
+        "evidence": [
+          "--out DIR, --output DIR output dir (default: <path>); writes <DIR>/graphify-out/",
+          "cli.py: out_root = (out_dir.resolve() if out_dir else target); graphify_out = out_root / _GRAPHIFY_OUT; graphify_out.mkdir(parents=True, exist_ok=True)",
+          "observed: query with no graph looks for <cwd>/graphify-out/graph.json (exit 1)"
+        ]
+      },
+      "network": {
+        "touches_network": "CONDITIONAL",
+        "verdict": "CODE_ONLY_EXTRACT_IS_LOCAL; SEMANTIC/DOC_EXTRACTION_AND_CLONE/ADD_NEED_NETWORK",
+        "evidence": [
+          "--code-only index code (local AST, no API key) and skip doc/paper/image files",
+          "cli.py: needs_llm = bool(semantic_files) or dedup_llm; backend resolved only when needs_llm, and a no-backend code-only run exits 1 only when doc/paper/image files are present",
+          "cli.py error text verbatim: \"A code-only corpus needs no key.\"",
+          "no LLM API-key env vars set in this environment (checked GEMINI/GOOGLE/MOONSHOT/ANTHROPIC/OPENAI/DEEPSEEK)",
+          "querylog.py: default-off; \"A default-on record of proprietary queries contradicts graphify's on-device, no-telemetry posture, so it is OFF unless explicitly enabled\"",
+          "network-capable verbs that must be avoided in a baseline: add <url>, clone <github-url>, check-update, upgrade-class commands"
+        ]
+      },
+      "probe_timeouts": [
+        30
+      ],
+      "nonzero_exit_probes": [
+        {
+          "argv": [
+            "/usr/local/bin/graphify",
+            "not-a-command-xyz"
+          ],
+          "exit_code": 1,
+          "timeout_s": 30,
+          "duration_ms": 127,
+          "stdout_tail": "",
+          "stderr_tail": "error: unknown command 'not-a-command-xyz'\nRun 'graphify --help' for usage."
+        },
+        {
+          "argv": [
+            "/usr/local/bin/graphify",
+            "query",
+            "--help"
+          ],
+          "exit_code": 1,
+          "timeout_s": 30,
+          "duration_ms": 551,
+          "stdout_tail": "",
+          "stderr_tail": "error: graph file not found: /tmp/graphify-out/graph.json"
+        },
+        {
+          "argv": [
+            "/usr/local/bin/graphify",
+            "query",
+            "anything"
+          ],
+          "exit_code": 1,
+          "timeout_s": 60,
+          "duration_ms": 426,
+          "stdout_tail": "",
+          "stderr_tail": "error: graph file not found: <ISOLATED_TMP>/graphify-out/graph.json"
+        },
+        {
+          "argv": [
+            "/usr/local/bin/graphify",
+            "explain",
+            "--help"
+          ],
+          "exit_code": 1,
+          "timeout_s": 30,
+          "duration_ms": 427,
+          "stdout_tail": "",
+          "stderr_tail": "error: graph file not found: /tmp/graphify-out/graph.json"
+        },
+        {
+          "argv": [
+            "/usr/local/bin/graphify",
+            "path",
+            "--help"
+          ],
+          "exit_code": 1,
+          "timeout_s": 30,
+          "duration_ms": 188,
+          "stdout_tail": "",
+          "stderr_tail": "Usage: graphify path \"<source>\" \"<target>\" [--graph path] [--directed|--undirected]"
+        },
+        {
+          "argv": [
+            "/usr/local/bin/graphify",
+            "uninstall",
+            "--help"
+          ],
+          "exit_code": 1,
+          "timeout_s": 30,
+          "duration_ms": 122,
+          "stdout_tail": "",
+          "stderr_tail": "error: unknown uninstall option '--help'"
+        }
+      ]
+    },
+    "codegraph": {
+      "product": "CodeGraph",
+      "resolved_executable": "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+      "runnable": true,
+      "resolution": {
+        "on_path": false,
+        "command_v_argv": [
+          "bash",
+          "-lc",
+          "command -v codegraph"
+        ],
+        "command_v_exit_code": 1,
+        "command_v_stdout": "",
+        "conclusion": "NOT_ON_PATH. Runnable via the npm install at /root/.hermes/tools/codegraph-env (bin -> ../@colbymchenry/codegraph/npm-shim.js), which execs the bundled Node v24.16.0 runtime. The /root/src/codegraph TypeScript checkout is NOT directly runnable with the host Node.",
+        "evidence": [
+          "command -v codegraph -> exit 1, empty stdout (checked from /tmp and from /root/src/codegraph)",
+          "no codegraph entry in node_modules/.bin of /root/src/codegraph (ls | grep codegraph -> exit 1)",
+          "npm global bin (/root/.hermes/tools/node-26.12.1-linux-x64/bin) holds only node/npm/npx",
+          "npm shim shebang #!/usr/bin/env node; spawns require.resolve('@colbymchenry/codegraph-linux-x64/bin/codegraph')",
+          "bundled runtime: /root/.hermes/tools/codegraph-env/node_modules/@colbymchenry/codegraph-linux-x64/node -> v24.16.0",
+          "installed package: @colbymchenry/codegraph 1.6.2, bin {\"codegraph\": \"npm-shim.js\"}"
+        ],
+        "variant_source_checkout": {
+          "path": "/root/src/codegraph",
+          "entry": "dist/bin/codegraph.js",
+          "dist_present": true,
+          "node_modules_present": true,
+          "bin_entry_present": true,
+          "bin_entry_executable": true,
+          "package_version": "1.6.2",
+          "declared_engines_node": ">=20.0.0 <25.0.0",
+          "declared_build_command": "npm run build  (= tsc && npm run copy-assets && npm run build:ui && node -e \"require('fs').chmodSync('dist/bin/codegraph.js', 0o755)\")",
+          "host_node": "v26.12.1",
+          "host_node_probe_result": {
+            "argv": [
+              "node",
+              "/root/src/codegraph/dist/bin/codegraph.js",
+              "--version"
+            ],
+            "exit_code": 1,
+            "stderr_full": "------------------------------------------------------------------------\n[CodeGraph] Unsupported Node.js version: 26.12.1\n------------------------------------------------------------------------\nNode.js 25.x has a V8 WASM JIT (turboshaft) Zone allocator bug that\ncrashes with `Fatal process out of memory: Zone` when CodeGraph\ncompiles tree-sitter grammars. CodeGraph WILL crash on this Node\nversion mid-indexing. See https://github.com/colbymchenry/codegraph/issues/81\n\nFix: install Node.js 22 LTS:\n  nvm install 22 && nvm use 22                          # nvm\n  brew install node@22 && brew link --overwrite --force node@22  # Homebrew\n\nTo override (NOT recommended - you will likely OOM):\n  CODEGRAPH_ALLOW_UNSAFE_NODE=1 codegraph ...\n------------------------------------------------------------------------",
+            "verdict": "REFUSED_BY_OWN_NODE_GUARD (not build-required: build artifacts already exist)"
+          },
+          "works_with_bundled_node": "node $BUNDLE/node --liftoff-only /root/src/codegraph/dist/bin/codegraph.js --version -> 1.6.2 (exit 0, OBSERVED)",
+          "build_required": false
+        }
+      },
+      "version": {
+        "argv": [
+          "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+          "--version"
+        ],
+        "stdout": "1.6.2",
+        "stderr": "",
+        "exit_code": 0,
+        "timeout_s": 60,
+        "duration_ms": 238,
+        "status": "OBSERVED"
+      },
+      "help": {
+        "argv": [
+          "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+          "--help"
+        ],
+        "first_line": "Usage: codegraph [options] [command]",
+        "exit_code": 0,
+        "timeout_s": 60,
+        "duration_ms": 220,
+        "status": "OBSERVED",
+        "full_text_captured_at": "scratch cli-contracts/codegraph-help.txt",
+        "help_convention": "commander: `codegraph help <cmd>` and `<cmd> --help` both work (exit 0 observed for init/index/status/query)."
+      },
+      "subcommand_count": 22,
+      "subcommands": [
+        {
+          "name": "init",
+          "purpose_verbatim": "Initialize CodeGraph in a project directory and build the initial index",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "init"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph init [options] [path]"
+        },
+        {
+          "name": "uninit",
+          "purpose_verbatim": "Remove CodeGraph from a project (deletes .codegraph/ directory)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "uninit"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph uninit [options] [path]"
+        },
+        {
+          "name": "index",
+          "purpose_verbatim": "Rebuild the full index from scratch (same result as a fresh init)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "index"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph index [options] [path]"
+        },
+        {
+          "name": "sync",
+          "purpose_verbatim": "Sync changes since last index",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "sync"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph sync [options] [path]"
+        },
+        {
+          "name": "status",
+          "purpose_verbatim": "Show index status and statistics",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "status"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph status [options] [path]"
+        },
+        {
+          "name": "query",
+          "purpose_verbatim": "Search for symbols in the codebase",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "query"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph query [options] <search>"
+        },
+        {
+          "name": "explore",
+          "purpose_verbatim": "Explore an area: relevant symbols' source + call paths in one shot (same output as the codegraph_explore MCP tool)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "explore"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph explore [options] <query...>"
+        },
+        {
+          "name": "context",
+          "purpose_verbatim": "Build context for a task: relevant symbols, relationships, and code blocks",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "context"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph context [options] <task...>"
+        },
+        {
+          "name": "node",
+          "purpose_verbatim": "One symbol's source + caller/callee trail, or read a file with line numbers + dependents (same output as the codegraph_node MCP tool)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "node"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph node [options] [name]"
+        },
+        {
+          "name": "files",
+          "purpose_verbatim": "Show project file structure from the index",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "files"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph files [options]"
+        },
+        {
+          "name": "daemon",
+          "purpose_verbatim": "Manage running CodeGraph background daemons — pick one and press enter to stop it",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "daemon"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph daemon|daemons [options]"
+        },
+        {
+          "name": "unlock",
+          "purpose_verbatim": "Remove a stale lock file that is blocking indexing",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "unlock"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph unlock [options] [path]"
+        },
+        {
+          "name": "callers",
+          "purpose_verbatim": "Find all functions/methods that call a specific symbol",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "callers"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph callers [options] <symbol>"
+        },
+        {
+          "name": "callees",
+          "purpose_verbatim": "Find all functions/methods called by a specific symbol",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "callees"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph callees [options] <symbol>"
+        },
+        {
+          "name": "impact",
+          "purpose_verbatim": "Analyze what code is affected by changing a symbol",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "impact"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph impact [options] <symbol>"
+        },
+        {
+          "name": "affected",
+          "purpose_verbatim": "Find test files affected by changed source files",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "affected"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph affected [options] [files...]"
+        },
+        {
+          "name": "install",
+          "purpose_verbatim": "Install codegraph MCP server into one or more agents (Claude Code, Cursor, Codex CLI, opencode, Hermes Agent, Gemini CLI, Antigravity IDE, Kiro, GitHub Copilot)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "install"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph install [options]"
+        },
+        {
+          "name": "uninstall",
+          "purpose_verbatim": "Remove codegraph from your agents (Claude Code, Cursor, Codex CLI, opencode, Hermes Agent, Gemini CLI, Antigravity IDE, Kiro, GitHub Copilot)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "uninstall"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph uninstall [options]"
+        },
+        {
+          "name": "telemetry",
+          "purpose_verbatim": "Show or change anonymous usage telemetry (status, on, off)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "telemetry"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph telemetry [options] [action]"
+        },
+        {
+          "name": "upgrade",
+          "purpose_verbatim": "Update CodeGraph to the latest release (or a specific version)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "upgrade"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph upgrade [options] [version]"
+        },
+        {
+          "name": "version",
+          "purpose_verbatim": "Print the installed CodeGraph version (also: -v, --version)",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "version"
+          ],
+          "subcommand_help_exit_code": 0,
+          "subcommand_help_first_line": "Usage: codegraph version [options]"
+        },
+        {
+          "name": "help",
+          "purpose_verbatim": "display help for command",
+          "purpose_source": "top_level_help",
+          "subcommand_help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "help"
+          ],
+          "subcommand_help_exit_code": 1,
+          "subcommand_help_first_line": "Usage: codegraph [options] [command]"
+        }
+      ],
+      "command_shapes": {
+        "index_or_ingest_directory": {
+          "shape": "codegraph init <corpus_dir> -y   (creates <corpus_dir>/.codegraph/ and builds the index)   |   codegraph index <corpus_dir> --quiet",
+          "status": "INFERRED_FROM_HELP",
+          "help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "init",
+            "--help"
+          ],
+          "help_exit_code": 0,
+          "verbatim_help_fragments": [
+            "init [options] [path]          Initialize CodeGraph in a project directory and build the initial index",
+            "-y, --yes      Non-interactive: skip every prompt and take the defaults (for scripts / CI / container bootstraps)",
+            "index [options] [path]         Rebuild the full index from scratch (same result as a fresh init)"
+          ],
+          "notes": "Index lives INSIDE the project: <path>/.codegraph/codegraph.db (README: \"Everything goes into a local SQLite database (.codegraph/codegraph.db)\"). No flag relocates it.",
+          "not_run_reason": "init/index is a mutation; metadata-only probe policy"
+        },
+        "query_symbol_or_text": {
+          "shape": "codegraph query \"<search>\" -p <corpus_dir> [--limit N] [--kind K] [--json]",
+          "status": "INFERRED_FROM_HELP",
+          "help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "query",
+            "--help"
+          ],
+          "help_exit_code": 0,
+          "observed_probe": "codegraph.query.unindexed",
+          "observed_exit_code": 1,
+          "observed_stderr": "✗ CodeGraph not initialized in <ISOLATED_TMP>",
+          "verbatim_help_fragments": [
+            "query [options] <search>       Search for symbols in the codebase",
+            "-p, --path <path>     Project path",
+            "-j, --json            Output as JSON"
+          ],
+          "notes": "Requires an existing index; unindexed target exits 1 with a clean message (observed)."
+        },
+        "stats_status": {
+          "shape": "codegraph status <corpus_dir> --json",
+          "status": "OBSERVED",
+          "help_argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "status",
+            "--help"
+          ],
+          "help_exit_code": 0,
+          "observed_probes": [
+            "codegraph.status.observed",
+            "codegraph.status_json.observed"
+          ],
+          "observed_exit_codes": {
+            "status_text": 0,
+            "status_json": 0
+          },
+          "observed_stdout": {
+            "status_text": "CodeGraph Status\n\nℹ Project: <ISOLATED_TMP>\n⚠ Not initialized\nℹ Run \"codegraph init\" to initialize",
+            "status_json": "{\"initialized\":false,\"version\":\"1.6.2\",\"projectPath\":\"<ISOLATED_TMP>\",\"indexPath\":\"<ISOLATED_TMP>/.codegraph\",\"lastIndexed\":null}"
+          },
+          "notes": "status on an uninitialized dir is read-only and exits 0 (it created nothing: dir listing before/after identical)."
+        }
+      },
+      "corpus_and_state": {
+        "corpus_dir_as_argument": true,
+        "requires_global_index": false,
+        "state_location": "<project>/.codegraph/ (codegraph.db, writer.pid). Global state exists only as ~/.codegraph/telemetry.json + telemetry-queue.jsonl (telemetry, not index).",
+        "isolation_verdict": "NOT_REDIRECTABLE_INDEX_IS_INSIDE_CORPUS",
+        "evidence": [
+          "status --json observed: {\"initialized\":false,...,\"indexPath\":\"<dir>/.codegraph\",\"lastIndexed\":null}",
+          "README: `codegraph init` creates the local `.codegraph/` directory and builds the full graph in the same step",
+          "README: Everything goes into a local SQLite database (`.codegraph/codegraph.db`) with FTS5 full-text search",
+          "no CLI flag or env var relocates the index (help of init/index/status/query lists none)"
+        ]
+      },
+      "network": {
+        "touches_network": true,
+        "verdict": "TELEMETRY_ENABLED_BY_DEFAULT__MUST_BE_DISABLED_FOR_A_CLEAN_BASELINE",
+        "evidence": [
+          "observed `codegraph telemetry status` -> \"Telemetry: enabled (your saved choice)\"",
+          "observed config /root/.codegraph/telemetry.json -> {\"enabled\": true, \"consent_source\": \"default-notice\", ...}",
+          "observed queue /root/.codegraph/telemetry-queue.jsonl contains cli_command events, including events written by THIS probe run (status, query)",
+          "README: codegraph telemetry off # or: CODEGRAPH_TELEMETRY=0, or DO_NOT_TRACK=1",
+          "npm-shim self-heal downloads the platform bundle from GitHub Releases only when the optional dep is missing; here the bundle is present so no download occurred"
+        ]
+      },
+      "probe_timeouts": [
+        20,
+        60
+      ],
+      "nonzero_exit_probes": [
+        {
+          "argv": [
+            "bash",
+            "-lc",
+            "command -v codegraph"
+          ],
+          "exit_code": 1,
+          "timeout_s": 20,
+          "duration_ms": 11,
+          "stdout_tail": "",
+          "stderr_tail": ""
+        },
+        {
+          "argv": [
+            "node",
+            "/root/src/codegraph/dist/bin/codegraph.js",
+            "--version"
+          ],
+          "exit_code": 1,
+          "timeout_s": 60,
+          "duration_ms": 197,
+          "stdout_tail": "",
+          "stderr_tail": "Node.js 25.x has a V8 WASM JIT (turboshaft) Zone allocator bug that\ncrashes with `Fatal process out of memory: Zone` when CodeGraph\ncompiles tree-sitter grammars. CodeGraph WILL crash on this Node\nversion mid-indexing. See https://github.com/colbymchenry/codegraph/issues/81\n\nFix: install Node.js 22 LTS:\n  nvm install 22 && nvm use 22                          # nvm\n  brew install node@22 && brew link --overwrite --force node@22  # Homebrew\n\nTo override (NOT recommended - you will likely OOM):\n  CODEGRAPH_ALLOW_UNSAFE_NODE=1 codegraph ...\n------------------------------------------------------------------------"
+        },
+        {
+          "argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "query",
+            "symbol",
+            "-p",
+            "."
+          ],
+          "exit_code": 1,
+          "timeout_s": 60,
+          "duration_ms": 213,
+          "stdout_tail": "",
+          "stderr_tail": "✗ CodeGraph not initialized in <ISOLATED_TMP>"
+        },
+        {
+          "argv": [
+            "/root/.hermes/tools/codegraph-env/node_modules/.bin/codegraph",
+            "help",
+            "help"
+          ],
+          "exit_code": 1,
+          "timeout_s": 45,
+          "duration_ms": 298,
+          "stdout_tail": "",
+          "stderr_tail": "                                 IDE, Kiro, GitHub Copilot)\n  uninstall [options]            Remove codegraph from your agents (Claude Code,\n                                 Cursor, Codex CLI, opencode, Hermes Agent,\n                                 Gemini CLI, Antigravity IDE, Kiro, GitHub\n                                 Copilot)\n  telemetry [action]             Show or change anonymous usage telemetry\n                                 (status, on, off)\n  upgrade [options] [version]    Update CodeGraph to the latest release (or a\n                                 specific version)\n  version                        Print the installed CodeGraph version (also:\n                                 -v, --version)\n  help [command]                 display help for command"
+        }
+      ]
+    }
+  },
+  "bench_preflight_audit": {
+    "kyc.py": {
+      "path": "bench/competitive/preflight/kyc.py",
+      "observed_status": "REFUSED",
+      "observed_refusal": {
+        "code": "MISSING_REQUIRED_COMMAND",
+        "missing": [
+          "know-your-context",
+          "codegraph"
+        ]
+      },
+      "cause": "_command_capability uses shutil.which(name); both products are runnable only by absolute path, so the preflight refuses even though the binaries work.",
+      "impact": "blocks any bench that calls preflight.probe(..., required_commands=[...]) for these products",
+      "not_modified": true
+    },
+    "graphify.py": {
+      "path": "bench/competitive/preflight/graphify.py",
+      "observed_status": "available=True",
+      "observed_version": "graphify 0.9.91",
+      "observed_commit": "10130e79ed9caf8f60d998073e097531eaa1a395",
+      "cause": "explicit executable path + repo path supplied; requires the caller to pass /usr/local/bin/graphify explicitly",
+      "not_modified": true
+    },
+    "codegraph.py": {
+      "path": "bench/competitive/preflight/codegraph.py",
+      "observed_status": "MISSING",
+      "observed_reason": "required runtime assets are missing",
+      "observed_checks": [
+        "/root/src/codegraph/dist/schema.sql"
+      ],
+      "defect": "The asset check expects dist/schema.sql, but the build copies src/db/schema.sql to dist/db/schema.sql (package.json copy-assets). dist/extraction/wasm exists. So a correctly built checkout is reported MISSING and the preflight fails closed on a working install.",
+      "actual_paths_observed": {
+        "dist/schema.sql": "ABSENT",
+        "dist/db/schema.sql": "PRESENT (11690 bytes)",
+        "dist/extraction/wasm": "PRESENT",
+        "dist/bin/codegraph.js": "PRESENT, mode 755"
+      },
+      "secondary_defect": "The version probe runs (exe, 'version') where exe defaults to root/dist/bin/codegraph.js; that file's shebang is #!/usr/bin/env node, so the host Node v26.12.1 trips CodeGraph's own unsupported-Node guard (exit 1) unless invoked via the bundled Node 24.",
+      "not_modified": true
+    }
+  },
+  "verdict_table": [
+    {
+      "product": "know-your-context",
+      "runnable": "YES (absolute path only)",
+      "version": "know-your-context 0.3.0",
+      "on_path": false,
+      "ingest_confidence": "INFERRED_FROM_HELP",
+      "stats_confidence": "OBSERVED",
+      "isolation": "FULLY_REDIRECTABLE"
+    },
+    {
+      "product": "Graphify",
+      "runnable": "YES (on PATH)",
+      "version": "graphify 0.9.91",
+      "on_path": true,
+      "ingest_confidence": "INFERRED_FROM_HELP",
+      "stats_confidence": "UNSUPPORTED",
+      "isolation": "REDIRECTABLE_VIA_--out_BUT_DEFAULTS_INSIDE_CORPUS"
+    },
+    {
+      "product": "CodeGraph",
+      "runnable": "YES (npm bundle, not on PATH)",
+      "version": "1.6.2",
+      "on_path": false,
+      "ingest_confidence": "INFERRED_FROM_HELP",
+      "stats_confidence": "OBSERVED",
+      "isolation": "NOT_REDIRECTABLE_INDEX_IS_INSIDE_CORPUS"
+    }
+  ],
+  "blockers": [
+    {
+      "rank": 1,
+      "blocker": "No PATH-resolvable executable for 2 of 3 products, and the codegraph bench preflight fails closed on a correctly built checkout (wrong asset path dist/schema.sql vs dist/db/schema.sql). The harness therefore refuses before any timing can start.",
+      "fix": "Pass absolute executables into the harness (or add shims), and correct the codegraph asset check to dist/db/schema.sql."
+    },
+    {
+      "rank": 2,
+      "blocker": "All three products write state: graphify defaults graphify-out/ INSIDE the corpus, codegraph always writes .codegraph/ inside the corpus, KYC is the only fully redirectable one. Identical-bytes corpora need per-product copies or --out redirection.",
+      "fix": "Materialize one corpus copy per product (or pass graphify --out and accept codegraph's .codegraph sidecar) before timing."
+    },
+    {
+      "rank": 3,
+      "blocker": "CodeGraph telemetry is enabled by default and already queued events during these probes; an L1 baseline must set CODEGRAPH_TELEMETRY=0 / DO_NOT_TRACK=1.",
+      "fix": "Export CODEGRAPH_TELEMETRY=0 in the harness environment."
+    }
+  ],
+  "provenance": {
+    "raw_probe_log": "scratch cli-contracts/probe-log.json (metadata probes, per-probe timeout/exit/duration)",
+    "raw_behaviour_log": "scratch cli-contracts/probe-log-behaviour.json (isolated temp-store probes)",
+    "raw_subcommand_help": "scratch cli-contracts/subcommand-help.json (every advertised subcommand's help)",
+    "generator": "scratch cli-contracts/build_artifact.py",
+    "string_integrity": "every purpose_verbatim string is asserted to appear verbatim in the captured --help text; all observed stdout/stderr values are copied from probe logs, not typed by hand"
+  }
+}

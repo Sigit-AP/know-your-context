@@ -1,0 +1,29 @@
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.prefix, expected /root/know-your-context/.venv, got /root/know-your-context/scratch/rerank-proto/../../.venv
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.exec_prefix, expected /root/know-your-context/.venv, got /root/know-your-context/scratch/rerank-proto/../../.venv
+| fold | train rows | test rows | repos | positives | rerank mrr@10 | kyc mrr@10 | delta |
+|---|---|---|---|---|---|---|---|
+| 0 | 2602 | 651 | 72 | 87 | 0.3619 | 0.3770 | -0.0151 |
+| 1 | 2602 | 651 | 73 | 83 | 0.4729 | 0.3644 | +0.1085 |
+| 2 | 2602 | 651 | 73 | 74 | 0.3193 | 0.3041 | +0.0152 |
+| 3 | 2603 | 650 | 72 | 82 | 0.4261 | 0.3810 | +0.0451 |
+| 4 | 2603 | 650 | 72 | 78 | 0.3635 | 0.3702 | -0.0067 |
+
+pooled, store_only pointwise
+mrr@10: 0.3829 [0.3525,0.4138] delta +0.0294 [-0.0005,+0.0587] p=0.0285
+ndcg@10: 0.4909 [0.4626,0.5194] delta +0.0233 [+0.0006,+0.0459] p=0.0282
+recall@1 0.1880 [0.1529,0.2231]
+
+head-to-head, store_only pointwise
+| opponent | metric | kyc+rerank | opponent | delta | Cliff's d | p | p (Holm) |
+|---|---|---|---|---|---|---|---|
+| `codegraph` | mrr@10 | 0.3829 | 0.3626 | +0.0203 | +0.0365 | 0.268 | 0.268 |
+| `codegraph` | ndcg@10 | 0.4909 | 0.4623 | +0.0285 | +0.0365 | 0.0794 | 0.159 |
+| `graphify` | mrr@10 | 0.3829 | 0.3532 | +0.0296 | +0.0619 | 0.0508 | 0.152 |
+| `graphify` | ndcg@10 | 0.4909 | 0.4465 | +0.0443 | +0.0619 | 0.00433 | 0.0173 |
+
+pairwise model, store_only
+mrr@10: 0.3861 [0.3556,0.4167] delta +0.0326 [+0.0025,+0.0634]
+ndcg@10: 0.4930 [0.4646,0.5216] delta +0.0254 [+0.0023,+0.0491]
+vs codegraph mrr: delta +0.0235 cliff +0.0340 p=0.175
+
+queries with an empty kyc list: 8

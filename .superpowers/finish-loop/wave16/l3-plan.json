@@ -1,0 +1,101 @@
+[
+  {
+    "fix_id": "FIX-w16-f1-lazy-pypdf-and-dict-proposals",
+    "finding_id": "F-g11w12-graphify-ingest_peak_rss_mb",
+    "root_cause_id": "RC-g11w12-graphify-ingest_peak_rss_mb",
+    "files": [
+      "src/know_your_context/ingest/documents.py",
+      "src/know_your_context/ingest/pipeline.py"
+    ],
+    "scope_in": [
+      "Part A: move 'from pypdf import PdfReader' from documents.py:50 into _extract_pdf (documents.py:710-712) so markdown/text corpora never import pypdf+cryptography (74 modules, +24 MB)",
+      "Part B: replace _RunState.proposals_nodes/proposals_edges pydantic accumulation (pipeline.py:523-524,1480-1513) with plain dicts; construct GraphNode/GraphEdge only inside _primary_suggestions (pipeline.py:1539-1548)"
+    ],
+    "scope_out": [
+      "lazy-import of documents from pipeline.py module scope (does not fire: L1 corpus has 40 markdown files)",
+      "conditional UniversalGraph construction (changes report shape)"
+    ],
+    "acceptance_metric": {
+      "metric": "ingest_peak_rss_mb",
+      "baseline": 80.16,
+      "target": 62.0,
+      "unit": "MB",
+      "opponent_value": 69.38,
+      "verdict_boundary": "KALAH->SETARA at kyc <= 79.38 MB (tol = max(10.0 floor, 0.05*80.16) = 10.0); MENANG requires < 59.38 MB (not the bar)",
+      "method": "median of 3 clean reps, harness_final.py wait4 ru_maxrss (line 294), frozen L1 corpus (100 files, tree sha256 2c6702d0), same host",
+      "arithmetic": "floor 64.7 MB - ~20-24 MB pypdf/cryptography import (Part A) = 41-45 MB floor; + ~15 MB corpus term = 56-60 MB; Part B -6-10 MB more; target 62 MB credits only Part A at ~18 MB vs 80.16 baseline"
+    },
+    "regression_probe": [
+      "full pytest suite green: tests/test_ingest_documents.py, test_ingest_documents_pipeline.py, test_ingest_documents_properties.py, test_fixture_documents.py, test_ingest_pipeline.py, test_ingest_pipeline_properties.py, test_pipeline_stages.py, test_ingest_memory_bounds.py, test_cli_lazy_startup.py",
+      "primary_suggestions report array byte-identical pre/post on frozen corpus",
+      "store row sets identical (symbols 2069, graph_edges 2227, unresolved_refs 1279)",
+      "post-ingest sys.modules contains no pypdf/cryptography/_openssl/cffi after markdown-only ingest",
+      "PDF extraction errors (PdfParseError/PdfEncryptedError) unchanged"
+    ],
+    "budget": {"files": 3, "loc_delta": 60, "sessions": 2},
+    "rollback": "git revert per part; no schema or artifact-format change; old and new code read/write identical stores",
+    "risks": [
+      "falsifier: if deferring pypdf does not drop the 1-file markdown ingest floor by ~20 MB, hypothesis wrong - stop and re-diagnose",
+      "transitive re-import of pypdf via another module (probe: sys.modules check must print [])",
+      "pydantic validation was silently coercing fields; byte-equality report probe catches drift",
+      "test_ingest_memory_bounds.py tracemalloc gates may need re-baselining (improvement direction)"
+    ],
+    "deferred": [
+      "lazy-import documents at pipeline.py module scope",
+      "conditional UniversalGraph construction"
+    ]
+  },
+  {
+    "fix_id": "FIX-w16-f2-schema-v8-index-diet",
+    "finding_id": "F-g11w12-graphify-ingest_artifact_mb",
+    "root_cause_id": "RC-g11w12-graphify-ingest_artifact_mb",
+    "files": [
+      "src/know_your_context/store.py",
+      "src/know_your_context/ops/schema_migrations.py",
+      "src/know_your_context/migrations/versions/0008_up.sql",
+      "src/know_your_context/migrations/versions/0008_down.sql",
+      "tests/test_store_v8.py",
+      "tests/test_schema_migrations.py"
+    ],
+    "scope_in": [
+      "schema v8: DROP INDEX idx_symbols_kind, idx_unresolved_target_name, idx_unresolved_source (store.py:82 SCHEMA_VERSION 7->8; new _SCHEMA_V8_* constants after :442; _check_v8_objects mirroring :962-977; _migrate_v8 mirroring :979-991)",
+      "Migration(version=8) entry in schema_migrations.py after :187-198; SUPPORTED_DOWN_TARGETS += 7; v8 consistency block after :300-307",
+      "0008_up.sql / 0008_down.sql artifacts mirroring 0007",
+      "tests/test_store_v8.py mirroring test_store_v7.py; v8->v7 rollback tests in test_schema_migrations.py"
+    ],
+    "scope_out": [
+      "idx_graph_edges_source_kind and idx_symbols_path drops (query/ingest hot paths; next cycle with timing budget)",
+      "string interning / integer surrogate ids",
+      "section-level markdown granularity (changes query-visible symbol set)"
+    ],
+    "acceptance_metric": {
+      "metric": "ingest_artifact_mb",
+      "baseline": 1.633,
+      "target": 1.42,
+      "unit": "MiB",
+      "opponent_value": 0.685,
+      "verdict_boundary": "stays SETARA (floor 1.0 MiB; |1.42-0.685|=0.735 <= 1.0); MENANG arithmetically unreachable (floor 1.0 > 0.685); KALAH only if > 1.685 MiB",
+      "method": "median of 3 clean reps, harness_final.py:188-190 kyc.sqlite3 bytes, frozen L1 corpus, same host",
+      "arithmetic": "probe f2-per-index-savings.txt: dropping exactly {idx_symbols_kind, idx_unresolved_target_name, idx_unresolved_source} + VACUUM on wave12 copy = 1,712,128 -> 1,462,272 B (1.395 MiB), saving 249,856 B; target 1.42 MiB adds ~0.03 MiB page-layout slack"
+    },
+    "regression_probe": [
+      "full pytest suite green: test_store_v7.py (v7 invariants preserved), new test_store_v8.py, test_schema_migrations.py (v8 up/down), test_ops_migrate.py, test_store_v3.py, test_store_v5.py, test_store_v6.py, test_query_code_index_fallback.py, test_synthesis_query_batching.py, test_retrieval_v2_query.py, test_analytics_query_tools.py, test_ingest_retry_sweep.py",
+      "query results byte-identical pre/post on frozen corpus (full scorer query manifest)",
+      "verify_schema consistent for v8 stores; v8->v7 rollback restores 3 indexes and re-opens",
+      "post-fix fresh-ingest file size matches probe within +/-32 KiB (freelist check)"
+    ],
+    "budget": {"files": 7, "loc_delta": 180, "sessions": 2},
+    "rollback": "git revert requires prior schema rollback: v7 code raises SchemaStateError on v8 stores (store.py:766-768 fail-closed). Schema: rollback_to(path, 7) runs 0008_down.sql in one BEGIN IMMEDIATE with post-verify; indexes structural, zero data loss, no allow_data_loss needed. Benchmark harness always uses fresh store paths.",
+    "risks": [
+      "falsifier EXECUTED and PASSED: 8-index drop+VACUUM on copy = 0.957 MiB (probes/f2-falsifier-dbstat.txt); 3-index scoped variant = 1.395 MiB (probes/f2-per-index-savings.txt)",
+      "freelist risk: auto_vacuum=0 may leave dropped-index pages in file; v7 precedent suggests fresh-ingest layout reclaims; if not, add VACUUM at end of _migrate_v8",
+      "query latency: synthesis kind scans and resolver source_node_id probes become table scans (2069/1279 rows, sub-ms at L1); re-measure query_all_p50_ms in L5 (report, not gate)"
+    ],
+    "deferred": [
+      "drop idx_graph_edges_source_kind (240 KiB, query path)",
+      "drop idx_symbols_path (196 KiB, ingest delete-missing path)",
+      "string interning / integer surrogate ids",
+      "section-level markdown granularity (-1700 rows, changes query-visible entities)"
+    ]
+  }
+]

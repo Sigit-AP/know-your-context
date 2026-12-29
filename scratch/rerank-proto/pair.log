@@ -1,0 +1,19 @@
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.prefix, expected /root/know-your-context/.venv, got /root/know-your-context/scratch/rerank-proto/../../.venv
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.exec_prefix, expected /root/know-your-context/.venv, got /root/know-your-context/scratch/rerank-proto/../../.venv
+pairwise logistic, grouped 5-fold, out-of-fold
+set                  mrr@10   ndcg@10  recall@1  delta-mrr [95% CI]
+store_only           0.3861   0.4930   0.2004   +0.0326 [+0.0025, +0.0634]
+query_only           0.3800   0.4879   0.1963   +0.0265 [-0.0062, +0.0574]
+all_no_rank_prior    0.3870   0.4933   0.2004   +0.0334 [+0.0016, +0.0640]
+all                  0.3820   0.4896   0.1942   +0.0285 [-0.0016, +0.0578]
+
+seed sensitivity (pairwise, store_only / all)
+  store_only   0.3861  0.3726  0.3679  0.3557  0.3602
+  all          0.3820  0.4105  0.3653  0.3874  0.3722
+
+head-to-head, pairwise store_only (Holm over 4 cells)
+  codegraph  mrr@10   0.3861 vs 0.3626  delta=+0.0235  cliff=+0.0340  p=0.175  holm=0.175
+  codegraph  ndcg@10  0.4930 vs 0.4623  delta=+0.0307  cliff=+0.0340  p=0.0414  holm=0.124
+  graphify   mrr@10   0.3861 vs 0.3532  delta=+0.0329  cliff=+0.0597  p=0.0474  holm=0.124
+  graphify   ndcg@10  0.4930 vs 0.4465  delta=+0.0465  cliff=+0.0597  p=0.00306  holm=0.0122
+  ADEQUATE — 484 paired samples support claims about |d| >= 0.13 at 80% power; smaller effects remain untested in this cell (absence of evidence is not evidence of absence).

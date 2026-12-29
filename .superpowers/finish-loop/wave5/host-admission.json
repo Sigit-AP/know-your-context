@@ -1,0 +1,399 @@
+{
+  "contract_levels": [
+    {
+      "level": "L1",
+      "name": "LOW",
+      "required": {
+        "free_disk_bytes": 1073741824,
+        "physical_cores": 1,
+        "ram_bytes": 2147483648
+      }
+    },
+    {
+      "level": "L2",
+      "name": "MEDIUM",
+      "required": {
+        "free_disk_bytes": 2147483648,
+        "physical_cores": 2,
+        "ram_bytes": 4294967296
+      }
+    },
+    {
+      "level": "L3",
+      "name": "HIGH",
+      "required": {
+        "free_disk_bytes": 4294967296,
+        "physical_cores": 4,
+        "ram_bytes": 8589934592
+      }
+    },
+    {
+      "level": "L4",
+      "name": "SUPER-COMPLEX",
+      "required": {
+        "free_disk_bytes": 4294967296,
+        "physical_cores": 4,
+        "ram_bytes": 8589934592
+      }
+    },
+    {
+      "level": "L5",
+      "name": "EXTREME-1",
+      "required": {
+        "free_disk_bytes": 8589934592,
+        "physical_cores": 4,
+        "ram_bytes": 8589934592
+      }
+    },
+    {
+      "level": "L6",
+      "name": "EXTREME-2",
+      "required": {
+        "free_disk_bytes": 17179869184,
+        "physical_cores": 8,
+        "ram_bytes": 17179869184
+      }
+    }
+  ],
+  "contract_source": "bench/competitive/levels.py",
+  "generated_by": "bench/competitive/host_admission.py",
+  "host_admitted_levels": [
+    "L1"
+  ],
+  "host_blocked_levels": [
+    "L2",
+    "L3",
+    "L4",
+    "L5",
+    "L6"
+  ],
+  "independent_probes": {
+    "free_b": "               total        used        free      shared  buff/cache   available\nMem:      4101312512  1324560384   165851136     1085440  2610900992  2470584320\nSwap:     4294963200    65273856  4229689344\n",
+    "kernel": "5.15.0-204-generic",
+    "logical_cores": {
+      "os.cpu_count": 2,
+      "sched_getaffinity": 2
+    },
+    "lscpu": {
+      "CPU(s)": "2",
+      "Core(s) per socket": "1",
+      "Hypervisor vendor": "VMware",
+      "Model name": "Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz",
+      "Socket(s)": "2",
+      "Thread(s) per core": "1"
+    },
+    "physical_cores_procfs": 2,
+    "physical_cores_sysfs": 2,
+    "platform": "Linux-5.15.0-204-generic-x86_64-with-glibc2.35",
+    "proc_meminfo": {
+      "MemAvailable_bytes": 2470842368,
+      "MemTotal_bytes": 4101312512
+    },
+    "python": "3.14.9",
+    "statvfs": {
+      "f_bavail_bytes": 98445221888,
+      "f_bfree_bytes": 105277480960,
+      "f_blocks_bytes": 133569777664,
+      "root_reserved_bytes": 6832259072
+    }
+  },
+  "levels": [
+    {
+      "deficits": {
+        "free_disk_bytes": 0,
+        "physical_cores": 0,
+        "ram_bytes": 0
+      },
+      "first_failing_reason": null,
+      "host_admitted": true,
+      "level": "L1",
+      "level_admission": "NOT_CLAIMED_BY_HOST_PROBE",
+      "level_admitted": null,
+      "measurable": true,
+      "observed": {
+        "free_disk_bytes": 98445221888,
+        "physical_cores": 2,
+        "ram_bytes": 4101312512
+      },
+      "required": {
+        "free_disk_bytes": 1073741824,
+        "physical_cores": 1,
+        "ram_bytes": 2147483648
+      },
+      "resource_reasons": [],
+      "workload_reasons": [
+        "corpus must be real and materialized",
+        "file_count below contract (100)",
+        "loc below contract (5843)",
+        "bytes below contract (400000)",
+        "concurrency below contract (1)",
+        "query_count below contract (10)",
+        "concurrency must equal contract (1)",
+        "query_count must equal contract (10)"
+      ]
+    },
+    {
+      "deficits": {
+        "free_disk_bytes": 0,
+        "physical_cores": 0,
+        "ram_bytes": 193654784
+      },
+      "first_failing_reason": "ram_bytes below contract (4294967296)",
+      "host_admitted": false,
+      "level": "L2",
+      "level_admission": "NOT_CLAIMED_BY_HOST_PROBE",
+      "level_admitted": null,
+      "measurable": true,
+      "observed": {
+        "free_disk_bytes": 98445221888,
+        "physical_cores": 2,
+        "ram_bytes": 4101312512
+      },
+      "required": {
+        "free_disk_bytes": 2147483648,
+        "physical_cores": 2,
+        "ram_bytes": 4294967296
+      },
+      "resource_reasons": [
+        "ram_bytes below contract (4294967296)"
+      ],
+      "workload_reasons": [
+        "corpus must be real and materialized",
+        "file_count below contract (1000)",
+        "loc below contract (58295)",
+        "bytes below contract (4000000)",
+        "concurrency below contract (10)",
+        "query_count below contract (60)",
+        "concurrency must equal contract (10)",
+        "query_count must equal contract (60)"
+      ]
+    },
+    {
+      "deficits": {
+        "free_disk_bytes": 0,
+        "physical_cores": 2,
+        "ram_bytes": 4488622080
+      },
+      "first_failing_reason": "physical_cores below contract (4)",
+      "host_admitted": false,
+      "level": "L3",
+      "level_admission": "NOT_CLAIMED_BY_HOST_PROBE",
+      "level_admitted": null,
+      "measurable": true,
+      "observed": {
+        "free_disk_bytes": 98445221888,
+        "physical_cores": 2,
+        "ram_bytes": 4101312512
+      },
+      "required": {
+        "free_disk_bytes": 4294967296,
+        "physical_cores": 4,
+        "ram_bytes": 8589934592
+      },
+      "resource_reasons": [
+        "physical_cores below contract (4)",
+        "ram_bytes below contract (8589934592)"
+      ],
+      "workload_reasons": [
+        "corpus must be real and materialized",
+        "file_count below contract (5000)",
+        "loc below contract (294082)",
+        "bytes below contract (20000000)",
+        "concurrency below contract (50)",
+        "query_count below contract (100)",
+        "concurrency must equal contract (50)",
+        "query_count must equal contract (100)"
+      ]
+    },
+    {
+      "deficits": {
+        "free_disk_bytes": 0,
+        "physical_cores": 2,
+        "ram_bytes": 4488622080
+      },
+      "first_failing_reason": "physical_cores below contract (4)",
+      "host_admitted": false,
+      "level": "L4",
+      "level_admission": "NOT_CLAIMED_BY_HOST_PROBE",
+      "level_admitted": null,
+      "measurable": true,
+      "observed": {
+        "free_disk_bytes": 98445221888,
+        "physical_cores": 2,
+        "ram_bytes": 4101312512
+      },
+      "required": {
+        "free_disk_bytes": 4294967296,
+        "physical_cores": 4,
+        "ram_bytes": 8589934592
+      },
+      "resource_reasons": [
+        "physical_cores below contract (4)",
+        "ram_bytes below contract (8589934592)"
+      ],
+      "workload_reasons": [
+        "corpus must be real and materialized",
+        "file_count below contract (5137)",
+        "loc below contract (2117598)",
+        "bytes below contract (76800000)",
+        "concurrency below contract (50)",
+        "query_count below contract (100)",
+        "concurrency must equal contract (50)",
+        "query_count must equal contract (100)"
+      ]
+    },
+    {
+      "deficits": {
+        "free_disk_bytes": 0,
+        "physical_cores": 2,
+        "ram_bytes": 4488622080
+      },
+      "first_failing_reason": "physical_cores below contract (4)",
+      "host_admitted": false,
+      "level": "L5",
+      "level_admission": "NOT_CLAIMED_BY_HOST_PROBE",
+      "level_admitted": null,
+      "measurable": true,
+      "observed": {
+        "free_disk_bytes": 98445221888,
+        "physical_cores": 2,
+        "ram_bytes": 4101312512
+      },
+      "required": {
+        "free_disk_bytes": 8589934592,
+        "physical_cores": 4,
+        "ram_bytes": 8589934592
+      },
+      "resource_reasons": [
+        "physical_cores below contract (4)",
+        "ram_bytes below contract (8589934592)"
+      ],
+      "workload_reasons": [
+        "corpus must be real and materialized",
+        "file_count below contract (10274)",
+        "loc below contract (4235196)",
+        "bytes below contract (153600000)",
+        "concurrency below contract (100)",
+        "query_count below contract (200)",
+        "concurrency must equal contract (100)",
+        "query_count must equal contract (200)"
+      ]
+    },
+    {
+      "deficits": {
+        "free_disk_bytes": 0,
+        "physical_cores": 6,
+        "ram_bytes": 13078556672
+      },
+      "first_failing_reason": "physical_cores below contract (8)",
+      "host_admitted": false,
+      "level": "L6",
+      "level_admission": "NOT_CLAIMED_BY_HOST_PROBE",
+      "level_admitted": null,
+      "measurable": true,
+      "observed": {
+        "free_disk_bytes": 98445221888,
+        "physical_cores": 2,
+        "ram_bytes": 4101312512
+      },
+      "required": {
+        "free_disk_bytes": 17179869184,
+        "physical_cores": 8,
+        "ram_bytes": 17179869184
+      },
+      "resource_reasons": [
+        "physical_cores below contract (8)",
+        "ram_bytes below contract (17179869184)"
+      ],
+      "workload_reasons": [
+        "corpus must be real and materialized",
+        "file_count below contract (20548)",
+        "loc below contract (8470392)",
+        "bytes below contract (307200000)",
+        "concurrency below contract (200)",
+        "query_count below contract (400)",
+        "concurrency must equal contract (200)",
+        "query_count must equal contract (400)"
+      ]
+    }
+  ],
+  "logical_core_counterfactual": {
+    "l3_l4_cores_required": 4,
+    "logical_cores": 2,
+    "note": "this host has 1 thread per core (no SMT), so logical == physical == 2; counting logical would change nothing here and L3/L4 still fail on cores AND ram",
+    "passes_on_logical": false,
+    "passes_on_physical": false,
+    "physical_cores": 2,
+    "question": "would L3/L4 pass if the gate counted logical (SMT) cores?"
+  },
+  "memory_arithmetic": {
+    "e820_highest_address_bytes": 5368709120,
+    "e820_usable_bytes": 4293971968,
+    "installed_bytes_needed_to_pass_l2_at_this_reserve_rate": 4497766025,
+    "kernel_retained_bytes": 192659456,
+    "l2_ram_floor_bytes": 4294967296,
+    "l2_shortfall_bytes": 193654784,
+    "l2_shortfall_mib": 184.7,
+    "nominal_4gib_bytes": 4294967296,
+    "observed_memtotal_bytes": 4101312512,
+    "reserved_bytes": 193654784,
+    "reserved_mib": 184.7,
+    "reserved_percent_of_nominal": 4.51
+  },
+  "observation_callsites": [
+    {
+      "line": 137,
+      "path": "bench/competitive/levels.py",
+      "role": "the only comparison implementation; consumes a caller-supplied mapping",
+      "symbol": "admission_check"
+    },
+    {
+      "disagreement": "reports LOGICAL cpu_count under the name cpu_count, not physical_cores; uses total RAM (matches) and unprivileged free disk (matches); emits no physical_cores key at all, so it cannot feed admission_check directly",
+      "line": 216,
+      "path": "bench/competitive/preflight/kyc.py",
+      "role": "emits cpu_count=os.cpu_count(), ram_bytes=SC_PHYS_PAGES*SC_PAGE_SIZE, disk_free_bytes=shutil.disk_usage().free",
+      "symbol": "_hardware"
+    },
+    {
+      "disagreement": "logical cpu_count; name mem_total_bytes differs from contract ram_bytes",
+      "line": 82,
+      "path": "bench/final_manifest.py",
+      "role": "emits cpu_count=os.cpu_count(), mem_total_bytes from /proc/meminfo MemTotal",
+      "symbol": "hardware"
+    },
+    {
+      "line": 348,
+      "path": "src/know_your_context/hardware/probe.py",
+      "role": "product-internal usable CPU count (affinity first) - informational, not an admission gate",
+      "symbol": "probe_cpu_count"
+    },
+    {
+      "line": 162,
+      "path": "src/know_your_context/hardware/tiers.py",
+      "role": "product tier selection on cores + MemAvailable; different gate, not competitive admission",
+      "symbol": "select_tier"
+    }
+  ],
+  "observed": {
+    "disk_free_bytes": 98445221888,
+    "disk_free_bytes_root": 105277480960,
+    "disk_path": "/root/know-your-context",
+    "logical_cores": 2,
+    "mem_available_bytes": 2470842368,
+    "notes": [],
+    "physical_cores": 2,
+    "ram_bytes": 4101312512,
+    "sources": {
+      "disk_free_bytes": "statvfs:f_bavail*f_frsize",
+      "logical_cores": "sched_getaffinity",
+      "physical_cores": "sysfs:topology/(physical_package_id,core_id)",
+      "ram_bytes": "procfs:meminfo/MemTotal"
+    }
+  },
+  "repo": {
+    "head": "4064f32e9e79abe3ca0e9195f4373511894faf60",
+    "root": "/root/know-your-context"
+  },
+  "schema": "competitive-host-admission.v1",
+  "unmeasurable_host": false
+}

@@ -1,0 +1,167 @@
+{
+  "schema": "competitive-corpus-source-selection.v3",
+  "hash_algorithm": "git-blob-path-sha256-v1",
+  "status": "admitted",
+  "executable": true,
+  "purpose": "Admitted L1 source selection: the planner's fair-share L1 prefix, materialized whole-file byte-identical from seven verified pins. L2-L4 remain unadmitted here.",
+  "loc_convention": "loc is data.count(b'\\n') on the raw bytes, not splitlines()",
+  "materialization": {
+    "destination": "/root/know-your-context/.superpowers/finish-loop/wave5/corpus-L1",
+    "file_set": "exactly the planner L1 prefix: one file per source per fair-share round, deduplicated by content hash",
+    "copy_rule": "whole committed blob, byte-identical; no concatenation, truncation, rewrite, normalization, or padding",
+    "scope": "internal ingestion only"
+  },
+  "planner": {
+    "path": "/root/know-your-context/.superpowers/finish-loop/wave5/level-plan-seven-source.json",
+    "sha256": "9bb24fdee17c21a9e9bb75fe5d30dbd92d241e01b9a0dfa377e64709a892cfdd",
+    "policy_version": "fair-share-interleave.v1",
+    "status": "INSUFFICIENT_CAPACITY",
+    "note": "Document status is INSUFFICIENT_CAPACITY only because L4-L6 lack capacity; the L1 record itself is PLANNED with zero deficits."
+  },
+  "contract": {
+    "L1": {
+      "file_count_min": 100,
+      "loc_min": 5843,
+      "bytes_min": 400000
+    },
+    "L2": {
+      "file_count_min": 1000,
+      "loc_min": 58295,
+      "bytes_min": 4000000
+    },
+    "L3": {
+      "file_count_min": 5000,
+      "loc_min": 294082,
+      "bytes_min": 20000000
+    },
+    "L4": {
+      "file_count_min": 5137,
+      "loc_min": 2117598,
+      "bytes_min": 76800000
+    }
+  },
+  "provenance": [
+    {
+      "source_id": "codegraph",
+      "path": "/root/src/codegraph",
+      "kind": "git_tree",
+      "commit": "c30696703dcc01814d2531e24481fcbdd33572f7",
+      "tree_sha256": "fe5f1c917e9bf4da6d5f620b36d43519a013cdb9e07770c42a6405c44cbbabe6",
+      "files_in_L1": 15
+    },
+    {
+      "source_id": "graphify",
+      "path": "/root/src/graphify",
+      "kind": "git_tree",
+      "commit": "10130e79ed9caf8f60d998073e097531eaa1a395",
+      "tree_sha256": "fb80f2b6d33d8dc3657c6991db1b281b9ae426b93fee863df560b6509105095b",
+      "files_in_L1": 15
+    },
+    {
+      "source_id": "headroom",
+      "path": "/root/src/headroom",
+      "kind": "git_tree",
+      "commit": "df11f2749862a0090db11f7fca3e7dc42a75b612",
+      "tree_sha256": "ca626a2c9bc75293323e3a6cfaff4217c60fbf7d32a7e889da93b3d85c911686",
+      "files_in_L1": 14
+    },
+    {
+      "source_id": "pm-skills",
+      "path": "/root/src/pm-skills",
+      "kind": "git_tree",
+      "commit": "07b34f64ee828df08953f505b7f747aef85ae7c6",
+      "tree_sha256": "37fbe6a52bc92c9f2bb76cdafcde23a66d009a8b40b938ac042c0ced8c73247f",
+      "files_in_L1": 14
+    },
+    {
+      "source_id": "rtk",
+      "path": "/root/src/rtk",
+      "kind": "git_tree",
+      "commit": "f16becacd2f40616839333b3e0e281e40a0bc823",
+      "tree_sha256": "e9bc5cf7ac94840bb03acbff6fc4182ec26925d93dc719f8132e0c2a3b9da084",
+      "files_in_L1": 14
+    },
+    {
+      "source_id": "skills",
+      "path": "/root/src/skills",
+      "kind": "git_tree",
+      "commit": "49dd158d1076134a641b33efb035946536778336",
+      "tree_sha256": "459b8bc8586552eae5b3a35be36d8d5f80be06ef805fc1a297f012916574af11",
+      "files_in_L1": 14
+    },
+    {
+      "source_id": "superpowers",
+      "path": "/root/src/superpowers",
+      "kind": "git_tree",
+      "commit": "bb92a77741419a4ab5f06e711a283343f1ada0c3",
+      "tree_sha256": "51ba2f3624dc2b71f31bbc58104daf2d413d3faf43dde9eaae7fd096fbf3e6b8",
+      "files_in_L1": 14
+    }
+  ],
+  "levels": {
+    "L1": {
+      "status": "admitted",
+      "sources": [
+        "/root/src/codegraph",
+        "/root/src/graphify",
+        "/root/src/headroom",
+        "/root/src/pm-skills",
+        "/root/src/rtk",
+        "/root/src/skills",
+        "/root/src/superpowers"
+      ],
+      "selection": "planner fair-share L1 prefix (round-robin by sorted source_id, deduplicated by sha256)",
+      "admission_mode": "lower_bound",
+      "minimums": {
+        "file_count": 100,
+        "loc": 5843,
+        "bytes": 400000
+      },
+      "requirements": {
+        "file_count": 100,
+        "loc": 5843,
+        "bytes": 400000
+      },
+      "exact_selected_totals": {
+        "file_count": 100,
+        "loc": 16860,
+        "bytes": 1307413
+      },
+      "exact": false,
+      "overshoot": {
+        "file_count": 0,
+        "loc": 11017,
+        "bytes": 907413
+      },
+      "by_source": {
+        "codegraph": 15,
+        "graphify": 15,
+        "headroom": 14,
+        "pm-skills": 14,
+        "rtk": 14,
+        "skills": 14,
+        "superpowers": 14
+      },
+      "duplicate_content_count": 0,
+      "materialized": true
+    }
+  },
+  "admission": {
+    "status": "admitted",
+    "executable": true,
+    "admitted_levels": [
+      "L1"
+    ],
+    "materialized_levels": [
+      "L1"
+    ],
+    "not_admitted_levels": [
+      "L2",
+      "L3",
+      "L4",
+      "L5",
+      "L6"
+    ],
+    "rule": "L1 is admitted on this planner prefix only; L2-L4 need their own admission record and are not materializable from this manifest."
+  }
+}

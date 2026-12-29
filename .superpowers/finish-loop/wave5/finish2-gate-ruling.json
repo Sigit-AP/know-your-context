@@ -1,0 +1,481 @@
+{
+  "schema": "finish2-gate-ruling.v1",
+  "generated_at_utc": "2026-11-25T10:05:00Z",
+  "kind": "decision document; read-only investigation",
+  "repo": "/root/know-your-context",
+  "head_observed": "4064f32e9e79abe3ca0e9195f4373511894faf60",
+  "tree_state": {
+    "modified": 2,
+    "untracked_entries": 88,
+    "note": "bench/competitive/** is entirely untracked; HEAD does not describe the measurement apparatus"
+  },
+  "authorities_read": [
+    "docs/plans/finish-2-competitive-verdict.md",
+    "docs/plans/finish-2-reference-coverage.md",
+    "docs/research/finish1-gap-register.md",
+    "docs/research/final-score-schema.md",
+    "docs/research/competitor-benchmark-execution-gate.md",
+    "docs/plans/finish-1-2-loop-engineering-operating-plan.md",
+    "docs/plans/FINISH-COORDINATOR.md",
+    ".superpowers/finish-loop/STATE.md",
+    ".superpowers/finish-loop/wave5/capacity-audit.md",
+    ".superpowers/finish-loop/wave5/host-admission.json",
+    ".superpowers/finish-loop/wave5/l1-selection.json",
+    ".superpowers/finish-loop/wave5/l1-verification.json",
+    ".superpowers/finish-loop/wave5/level-plan-seven-source.json"
+  ],
+  "ruling": {
+    "one_line": "L1-only is publishable only as a PARSIAL per-level, per-metric, per-opponent table -- never as a verdict, headline, total, or FINAL -- and today it is not publishable at all, because 0 of 20 L1 metric-opponent cells are measurable.",
+    "l1_only_publishable_as_parsial_table": true,
+    "l1_only_publishable_as_headline": false,
+    "l1_only_publishable_as_verdict_or_final": false,
+    "any_total_publishable": false,
+    "combined_metric_label_allowed": false,
+    "cells_fillable_today": 0,
+    "cells_total_l1": 20,
+    "best_case_after_gates": {
+      "fillable": 16,
+      "belum_terukur": 4,
+      "note": "w1_hit and solo_w1_ms x both opponents at risk from documentation-heavy L1 prefix",
+      "estimate_quality": "FORECAST, not measurement; depends on W1 target resolvability in all three indexes"
+    },
+    "finish2_acceptance_reachable": false,
+    "l4_l6_unreachable_invalidates_l1_table": false,
+    "l4_l6_unreachable_forbids_final_and_superiority": true
+  },
+  "crux_quotes": [
+    {
+      "file": "docs/plans/finish-1-2-competitive-improvement-loop.md",
+      "line": 82,
+      "quote": "Close Finish #1/#2 only when every required matrix cell and rubric item independently satisfies its declared evidence class—otherwise publish `PARSIAL`/`BELUM TERUKUR`, never a final win.",
+      "operative": "partial results are publishable as PARSIAL; never as a final win"
+    },
+    {
+      "file": "docs/plans/finish-1-2-loop-engineering-operating-plan.md",
+      "line": 39,
+      "quote": "`PARSIAL`: some acceptance conditions pass; named gaps remain.",
+      "operative": "label definition for exactly this state"
+    },
+    {
+      "file": "docs/plans/finish-2-competitive-verdict.md",
+      "line": 230,
+      "quote": "A product-level headline may say “KYC menang atas Graphify on measured metrics” only if the denominator is stated and no required cell is missing. Never collapse the two pairwise verdicts into one.",
+      "operative": "headline gated on no-required-cell-missing; pairwise never collapsed"
+    },
+    {
+      "file": "docs/plans/finish-2-competitive-verdict.md",
+      "line": 276,
+      "quote": "Acceptance is **not complete** until every required CLI cell is canonical, both pairwise tables reconcile, no missing cell is silently scored, and the report states the unmeasured daemon/server and relevance limitations.",
+      "operative": "acceptance defined over the full matrix"
+    },
+    {
+      "file": "docs/plans/finish-2-competitive-verdict.md",
+      "line": 240,
+      "quote": "A total across L1–L4 is descriptive only and cannot override a missing L4 or a safety-critical failure.",
+      "operative": "forbids cross-level totals as verdict"
+    },
+    {
+      "file": "docs/plans/finish-2-competitive-verdict.md",
+      "line": 13,
+      "quote": "`BELUM TERUKUR`/`N/A` tidak pernah diperlakukan sebagai nol, pass, tie, atau kalah.",
+      "operative": "missing is never zero/pass/tie/loss",
+      "translation": "is never treated as zero, pass, tie, or loss"
+    },
+    {
+      "file": "docs/plans/finish-2-competitive-verdict.md",
+      "line": 9,
+      "quote": "Tidak ada “rata-rata lawan”, “terbaik lawan”, atau skor gabungan sebagai headline.",
+      "operative": "forbids opponent averaging / best-of / combined headline",
+      "translation": "No 'opponent average', 'best opponent', or combined score as headline."
+    },
+    {
+      "file": "docs/research/final-score-schema.md",
+      "line": 123,
+      "quote": "If either opponent's metric is unavailable, the combined metric is `BELUM TERUKUR`; do not score against an average or silently drop that opponent.",
+      "operative": "the rule the brief named BOTH-BELUM_TERUKUR; token itself does not exist in repo"
+    },
+    {
+      "file": "docs/research/final-score-schema.md",
+      "line": 138,
+      "quote": "For an incomplete level, the right-hand side is `scored_metrics[level]`, and `10 - scored_metrics[level]` must equal the explicit `BELUM TERUKUR` count. No level is rounded up to ten.",
+      "operative": "explicitly permits an incomplete level with declared B/T count"
+    },
+    {
+      "file": "docs/plans/finish-2-competitive-verdict.md",
+      "line": 116,
+      "quote": "Escalate: after L1–L4 pass their gates, repeat the complete loop at L5 and L6. ... if either level is not genuinely two levels above L4 or cannot run comparably, mark it `BELUM TERUKUR` and do not claim superiority.",
+      "operative": "escalation is a second phase; unreachable levels => BELUM TERUKUR, no superiority"
+    },
+    {
+      "file": "docs/plans/finish-2-competitive-verdict.md",
+      "line": 146,
+      "quote": "The final run must refuse to start if the KYC tree is dirty, a benchmark process/lock is active, or any corpus/tool digest differs from the manifest.",
+      "operative": "A1 conflict part 1"
+    },
+    {
+      "file": "docs/plans/FINISH-COORDINATOR.md",
+      "line": null,
+      "quote": "Freeze HEAD or a content digest including uncommitted source, corpus/query/harness hashes, hardware, command, raw stdout/stderr, exit code and timestamps.",
+      "operative": "A1 conflict part 2"
+    }
+  ],
+  "gates": [
+    {
+      "id": "G1",
+      "name": "host admission for the level",
+      "status": "SATISFIED_L1_ONLY",
+      "decider": ".venv/bin/python -m bench.competitive.host_admission",
+      "evidence": "exit 0; host-admitted: L1; blocked L2-L6. 2 cores / 3.82 GiB / 91.64 GiB free.",
+      "notes": "direct invocation fails with ImportError; -m required"
+    },
+    {
+      "id": "G2",
+      "name": "source pool can satisfy level",
+      "status": "SATISFIED_L1_L2_L3__NOT_L4_L5_L6",
+      "decider": "wave5/level-plan-seven-source.json -> levels.*.status/deficits",
+      "evidence": "L1/L2/L3 PLANNED deficits 0; L4 INSUFFICIENT_CAPACITY short 329309 loc / 1972103 B (files 0)"
+    },
+    {
+      "id": "G3",
+      "name": "corpus admitted",
+      "status": "SATISFIED_L1",
+      "decider": "wave5/l1-selection.json -> admission.status",
+      "evidence": "admitted; admitted_levels [L1]; schema competitive-corpus-source-selection.v3"
+    },
+    {
+      "id": "G4",
+      "name": "materialized + exact totals + lower_bound declared",
+      "status": "SATISFIED_L1",
+      "decider": "wave5/corpus-L1/L1/manifest.json",
+      "evidence": "admission_mode lower_bound, exact false, totals {100,16860,1307413} vs req {100,5843,400000}"
+    },
+    {
+      "id": "G5",
+      "name": "independent rehash reproduces manifest + digest",
+      "status": "SATISFIED",
+      "decider": "wave5/l1-verification.json + independent recompute",
+      "evidence": "PASS, 0 mismatches, git_blob 100/100; tree_digest 225a9f7a9b0a494f73c3fae795b70b97fb1b6d9cee4fb035129d96ea04719dc0 reproduced byte-exactly in this task"
+    },
+    {
+      "id": "G6",
+      "name": "same-byte fan-out to three products",
+      "status": "NOT_SATISFIED",
+      "decider": "no fan-out artifact exists",
+      "evidence": "single tree, no per-product staging inputs, no fan-out report"
+    },
+    {
+      "id": "G7",
+      "name": "frozen L1 query set with stable query IDs (10 = 6 W1 + 4 W2)",
+      "status": "NOT_SATISFIED",
+      "decider": "find . -name '*query*manifest*' -> only unit fixture",
+      "evidence": "only bench/competitive/quality/fixtures/tiny_manifest.json (5 queries, corpus.sha256=test-input-only)",
+      "is_chain_break": true
+    },
+    {
+      "id": "G8",
+      "name": "harness able to emit required per-cell raw contract",
+      "status": "NOT_SATISFIED",
+      "decider": "bench/final_manifest.py check",
+      "evidence": "exit 1 INCOMPLETE; /root/.hermes/cache/scratch/stress3 absent; wave_runner.py is a skeleton that runs only adapter probe"
+    },
+    {
+      "id": "G9",
+      "name": "product identity pinned (one version per product)",
+      "status": "NOT_SATISFIED_AMBIGUOUS",
+      "decider": "graphify --version vs .venv/bin/graphify --version",
+      "evidence": "0.9.91 (PATH->/opt) vs 0.9.95 (.venv, pyproject pin); run.py check resolves PATH 0.9.91"
+    },
+    {
+      "id": "G10",
+      "name": "commit/window freeze with clean or digest-frozen tree",
+      "status": "NOT_SATISFIED",
+      "decider": "git status --short",
+      "evidence": "2 M + 88 ??; bench/competitive untracked so HEAD does not describe apparatus; A1 conflict unresolved"
+    },
+    {
+      "id": "G11",
+      "name": "three clean repetitions, serial window",
+      "status": "NOT_SATISFIED",
+      "decider": "execution gate section 4",
+      "evidence": "blocked downstream of G7/G8"
+    },
+    {
+      "id": "G12",
+      "name": "canonical scorer implementing final-score-schema",
+      "status": "NOT_SATISFIED",
+      "decider": "grep -rn MENANG --include=*.py .",
+      "evidence": "zero hits; no tie-band implementation; verifier.py validates structure only"
+    },
+    {
+      "id": "G13",
+      "name": "relevance/quality track (labelled query manifest)",
+      "status": "NOT_SATISFIED",
+      "decider": "bench/competitive/quality/contract.py + fixtures",
+      "evidence": "loader exists; only tiny unit fixture; no per-level labelled set"
+    },
+    {
+      "id": "G14",
+      "name": "independent review of raw wave",
+      "status": "NOT_SATISFIED",
+      "decider": "execution gate section 7",
+      "evidence": "impossible before G7-G12"
+    },
+    {
+      "id": "G15",
+      "name": "L2/L3/L4 cells",
+      "status": "NOT_SATISFIED",
+      "decider": "host_admission + level plan",
+      "evidence": "L2 corpus-legal but host-inadmissible (4*1024**3 > MemTotal, unsatisfiable on 4GB by construction); L3 host-inadmissible (2<4 cores); L4 corpus-insufficient (loc/bytes)"
+    },
+    {
+      "id": "G16",
+      "name": "five-reference acceptance",
+      "status": "NOT_SATISFIED_3_OF_5_BLOCKED",
+      "decider": "finish-2-reference-coverage.md section 1",
+      "evidence": "superpowers/mattpocock-skills/pm-skills ACQUIRED-not-accepted; TokenEconomizer + karpathy-skills absent -> BLOCKED; scratch/reference-closure absent"
+    }
+  ],
+  "gate_summary": {
+    "satisfied_for_verdict": 2,
+    "satisfied_partial": 3,
+    "not_satisfied": 11,
+    "unreachable_structural": 1,
+    "chain_break_gate": "G7"
+  },
+  "ambiguities": [
+    {
+      "id": "A1",
+      "topic": "dirty-tree freeze: verdict plan vs coordinator",
+      "resolution": "NOT RESOLVED - quoted both sides; run must cite content digest of dirty tree, requires explicit coordinator ruling"
+    },
+    {
+      "id": "A2",
+      "topic": "scope of 'no required cell is missing' (line 230)",
+      "resolution": "does not say level-scoped or matrix-scoped; ruling does not depend on which reading wins because 0 cells are measurable"
+    },
+    {
+      "id": "A3",
+      "topic": "L1 W1 target scarcity (new finding)",
+      "resolution": "L1 prefix is 41 .md / 22 .yml / 16 none / 14 .json / 4 .py / 0 .ts; up to 6 of 10 metric cells may be B/T for lack of a target resolving in all three indexes. Record as corpus-composition limitation; do not swap files post hoc"
+    },
+    {
+      "id": "A4",
+      "topic": "storm_rss_mb degenerate at concurrency 1",
+      "resolution": "computable but collapses toward single-process query RSS; report as degenerate; single sample is not a win per F2-F"
+    }
+  ],
+  "l1_cell_forecast": [
+    {
+      "metric": "ingest_wall_s",
+      "graphify": "FILLABLE",
+      "codegraph": "FILLABLE",
+      "caveat": ""
+    },
+    {
+      "metric": "ingest_rss_mb",
+      "graphify": "FILLABLE",
+      "codegraph": "FILLABLE",
+      "caveat": ""
+    },
+    {
+      "metric": "artifact_mb",
+      "graphify": "FILLABLE",
+      "codegraph": "FILLABLE",
+      "caveat": "unlike artifacts (sqlite vs graph.json vs sqlite+wasm); declare counted units per product"
+    },
+    {
+      "metric": "q_p50_ms",
+      "graphify": "FILLABLE",
+      "codegraph": "FILLABLE",
+      "caveat": ""
+    },
+    {
+      "metric": "w1_hit",
+      "graphify": "AT_RISK",
+      "codegraph": "AT_RISK",
+      "caveat": "needs 6 W1 targets resolving in all three indexes (A3)"
+    },
+    {
+      "metric": "w2_hit",
+      "graphify": "FILLABLE",
+      "codegraph": "FILLABLE",
+      "caveat": "41 .md + 14 .json is a fair text surface"
+    },
+    {
+      "metric": "err_rate",
+      "graphify": "FILLABLE",
+      "codegraph": "FILLABLE",
+      "caveat": "counts not ratios"
+    },
+    {
+      "metric": "sigkill",
+      "graphify": "FILLABLE",
+      "codegraph": "FILLABLE",
+      "caveat": "count not percentage"
+    },
+    {
+      "metric": "storm_rss_mb",
+      "graphify": "FILLABLE_DEGENERATE",
+      "codegraph": "FILLABLE_DEGENERATE",
+      "caveat": "concurrency 1 => no storm (A4)"
+    },
+    {
+      "metric": "solo_w1_ms",
+      "graphify": "AT_RISK",
+      "codegraph": "AT_RISK",
+      "caveat": "same 6 targets; degenerate at concurrency 1"
+    }
+  ],
+  "cells_fillable_today_detail": "0/20 - G7 (no query set), G8 (no harness), G12 (no scorer) all absent; BELUM TERUKUR is never zero/tie/loss",
+  "l4_l6_ruling": {
+    "invalidates_l1_table": false,
+    "forbids_final": true,
+    "forbids_superiority_claim": true,
+    "forbids_total": true,
+    "must_disclose": [
+      "L4 minima are a frozen measurement of a different corpus (docs/research/stress-3-products.md:16 - union of /root/src + /usr/lib/python3.10 + site-packages); 412 loc/file at 36.3 B/line vs L3 58.8 at 68.0 B/line",
+      "L2 RAM floor 4*1024**3 is unsatisfiable on 4 GB hardware by construction (MemTotal always below installed capacity)",
+      "L3/L4 need >=4 physical cores; L6 needs >=8"
+    ]
+  },
+  "forbidden_actions": [
+    "any combined Graphify+CodeGraph number (average / best-opponent / composite headline)",
+    "500% or 5x claim from unit probes or from bench/verdict/run.py (different instrument, historical ledger)",
+    "lowering L4 minima or the L2 RAM floor to make a level admissible",
+    "treating BELUM TERUKUR as zero / pass / tie / loss, or silently dropping an unmeasured opponent",
+    "promoting the staged L4 acquisition (STAGED_NOT_ADMITTED, benchmark_authorized false) into an admitted corpus",
+    "running benchmarks while other heavy work is live (execution gate section 4 forbids any second harness/test suite/agent/build/indexer concurrently)",
+    "rerunning only KYC to repair a pairwise comparison, or reusing a run ID after a kill",
+    "filling daemon/server cells with CLI data or vice versa",
+    "citing stress3 numbers forward (directory, harness_final.py, results_final.jsonl all absent on this host)",
+    "changing thresholds, tie bands, or goldens after seeing results",
+    "swapping L1 corpus files post hoc to manufacture resolvable W1 targets",
+    "mixing Graphify 0.9.91 and 0.9.95 in one comparison arm",
+    "declaring an L1 verdict from a dirty/untracked tree without an explicit A1 ruling"
+  ],
+  "finish1_independent_work": [
+    {
+      "rank": 1,
+      "id": "F1-W",
+      "title": "Remove untracked tests/__init__.py that silently breaks 18 test modules",
+      "why_first": "precondition for F2-N's pytest tests/ -q gate and for every pytest-only acceptance command to run as written",
+      "acceptance": "cd /root/know-your-context && .venv/bin/python -m pytest tests/ -q --collect-only  -> 17161 collected, 0 errors; then .venv/bin/python -m pytest tests/ -q -> exit 0 (background, ~10 min)",
+      "evidence_now": "untracked (git ls-files fails); 18 errors / 11493 collected default vs 17161 / 0 errors with PYTHONPATH=src:tests; isolated repro: with __init__ -> collection error, without -> 16 passed; canonical style is bare per bb22426",
+      "tractability": "one file, no source change",
+      "capacity_dependent": false
+    },
+    {
+      "rank": 2,
+      "id": "F2-C+F2-E-method",
+      "title": "Implement the canonical scorer from final-score-schema.md",
+      "why_high": "capacity-free, corpus-free, pytest-testable from synthetic rows, and closes Finish #2 gate G12 today",
+      "acceptance": "new tests suite exits 0 and reproduces the schema's own invariant 23/14/5 (40 scored; 0 BELUM TERUKUR) from synthetic fixture rows; duplicate (level,product) row raises; absent opponent yields BELUM TERUKUR not SETARA",
+      "evidence_now": "grep -rn MENANG --include=*.py -> zero hits; no relative_tolerance/absolute_floor implementation; verifier.py never scores",
+      "tractability": "pure functions + tests",
+      "capacity_dependent": false
+    },
+    {
+      "rank": 3,
+      "id": "F2-N",
+      "title": "Fresh gate transcript at one stated HEAD (benchmark-free gates only)",
+      "acceptance": "ruff check src tests bench tools scripts - exit 0; pyright - exit 0; uv lock --check - 0; scripts/license_guard.py - 0; bench/run.py check - 0; bandit -ll -r src - 0; pytest tests/ -q - 0 (all at one HEAD with timestamps). bench/final_manifest.py check MUST still be reported exit 1 / INCOMPLETE",
+      "evidence_now": "ruff exit 1 with 10 errors (7x final_manifest.py unused shutil/time + long lines, 1x test import); uv/license_guard/bench-run all exit 0; pyright+bandit NOT RUN HERE",
+      "tractability": "static gates + one background full suite",
+      "capacity_dependent": false
+    },
+    {
+      "rank": 4,
+      "id": "F2-K-doc",
+      "title": "Correct stale hardware-tier spec status table",
+      "acceptance": ".venv/bin/python -m pytest tests/test_hardware_tiers.py tests/test_cli_tier_defaults.py -q -> exit 0 AND spec status table names the four pinning tests; quality-scales-with-tier stays unproven; W2 cap disclosure stays open",
+      "evidence_now": "14 + 7 passed; spec still lists resolver/ tier defaults as GAP",
+      "tractability": "doc edit + green tests",
+      "capacity_dependent": false
+    },
+    {
+      "rank": 5,
+      "id": "F1-D/F1-E/F1-F",
+      "title": "Mechanism currency for P1/P2/P3 (proof half + small repetitions)",
+      "acceptance": ".venv/bin/python -m pytest tests/test_serve_adaptive_batch.py tests/test_chain_checkpoint.py tests/test_ops_watchtower_parallel.py -q -> exit 0 plus >=3 small repetitions as median + observed band; delta inside band reported SETARA; 2-core contention caveat stated for P3",
+      "evidence_now": "16 / 13 / 5 passed (adaptive needs PYTHONPATH=src:tests until F1-W); F1-D script /root/.hermes/cache/scratch/sub166/ab_adaptive.py absent -> small A/B must be rewritten",
+      "tractability": "seconds-scale repetitions, not a corpus benchmark",
+      "capacity_dependent": false
+    },
+    {
+      "rank": 6,
+      "id": "F2-H/F2-G-unit",
+      "title": "Unit-parity halves of non-ASCII and ambiguous-symbol",
+      "acceptance": "fix selector via -m pytest --collect-only -q -k 'ascii or sql' (record resolved selector) then run -> exit 0; document unit proof is never a head-to-head result and the isolated-corpus stress remains BELUM TERUKUR",
+      "evidence_now": "112 passed / 17049 deselected (-k ascii-or-sql); 128 passed (test_code_intel + test_codeintel_cli)",
+      "tractability": "selector fix + green suite",
+      "capacity_dependent": false
+    },
+    {
+      "rank": 7,
+      "id": "F2-O",
+      "title": "Make every published command venv-pinned and replayable",
+      "acceptance": "grep -rnE '(^|\\s)python3? ' docs/research/*.md returns no unpinned interpreter invocation; every cited scratch artifact present or labelled unreproducible on this host; each rewritten command's exit code recorded",
+      "evidence_now": "final-head-to-head.md commands unpinned; host_admission.py requires -m (direct call ImportError)",
+      "tractability": "grep-verifiable, zero capacity",
+      "capacity_dependent": false
+    },
+    {
+      "rank": 8,
+      "id": "F2-P-partial",
+      "title": "Per-reference acceptance for the 3 available snapshots only",
+      "acceptance": "per finish-2-reference-coverage.md section 7 A-F for each of /root/src/{pm-skills,superpowers,skills}: manifest -> ingest (guards_hit excludes max_files) -> count reconciliation -> Markdown heading+phrase -> dominant-language symbol -> native-TS or explicit false -> negative controls -> byte-identical second isolated ingest; acceptance.json per reference. Overall stays NOT ACCEPTED (2 of 5 blocked)",
+      "evidence_now": "3 checkouts present (238 / 190 / 161 files); scratch/reference-closure absent; 0 of 5 acceptance records exist",
+      "tractability": "small corpora, no host gate; requires ingestion runs (NOT performed here)",
+      "capacity_dependent": false,
+      "caveat": "involves ingestion - outside this task's boundary; listed as next work, not as work done"
+    },
+    {
+      "rank": 9,
+      "id": "NOT-INDEPENDENT",
+      "title": "Explicitly blocked Finish #1 items",
+      "acceptance": "n/a",
+      "evidence_now": "F1-A/F1-B/F1-C/F1-G and F2-M need bench/verdict/run.py run; F2-D/F2-E-arithmetic need results_final.jsonl; F2-F needs L4 storm (2500 MB x 50 procs on 3.82 GiB host - host-inadmissible and corpus-absent); F2-I needs a persistent-process harness; F2-J needs a labelled corpus set; F2-K tier matrix and F2-L need memory-limited MIN runs",
+      "capacity_dependent": true
+    }
+  ],
+  "probes_run_this_task": {
+    "note": "all timings/exit codes observed, not inferred; pyright/bandit/full-suite execution NOT RUN HERE",
+    "pytest_tests_competitive": "513 passed, exit 0, 414.58 s",
+    "pytest_tests_collect_only": "18 errors / 11493 collected",
+    "pytest_tests_collect_only_with_pythonpath": "17161 collected / 0 errors",
+    "pytest_k_ascii_or_sql": "112 passed, 17049 deselected",
+    "pytest_test_chain_checkpoint": "13 passed",
+    "pytest_test_ops_watchtower_parallel": "5 passed",
+    "pytest_test_hardware_tiers": "14 passed",
+    "pytest_test_cli_tier_defaults": "7 passed",
+    "pytest_test_code_intel": "94 passed",
+    "pytest_test_codeintel_cli": "34 passed",
+    "pytest_test_serve_adaptive_batch": "16 passed (with PYTHONPATH=src:tests)",
+    "pytest_test_acceptance_contract": "58 passed",
+    "ruff_check_repo": "exit 1, 10 errors",
+    "ruff_check_bench_competitive": "exit 0",
+    "uv_lock_check": "exit 0",
+    "license_guard": "exit 0",
+    "bench_run_check": "exit 0",
+    "bench_final_manifest_check": "exit 1 INCOMPLETE",
+    "bench_competitive_run_check": "exit 0 (codegraph SKIP, graphify 0.9.91)",
+    "bench_competitive_run_verify": "exit 0 (3 vendored archives match)",
+    "host_admission_module": "exit 0, L1 admitted, L2-L6 blocked",
+    "independent_l1_rehash": "100/100 files, 0 mismatches, tree_digest reproduced"
+  },
+  "not_verified_here": [
+    "full pytest tests/ -q execution",
+    "pyright",
+    "bandit",
+    "any ingestion",
+    "any benchmark",
+    "any competitor run"
+  ],
+  "artifacts": {
+    "markdown": "/root/know-your-context/.superpowers/finish-loop/wave5/finish2-gate-ruling.md",
+    "json": "/root/know-your-context/.superpowers/finish-loop/wave5/finish2-gate-ruling.json",
+    "l1_tree_digest_referenced": "225a9f7a9b0a494f73c3fae795b70b97fb1b6d9cee4fb035129d96ea04719dc0",
+    "l1_selection_sha256": "82cb6d7e1977942f6e76ad7dae86dacc79bcdce11043addb8988613ab92801fc",
+    "level_plan_sha256": "9bb24fdee17c21a9e9bb75fe5d30dbd92d241e01b9a0dfa377e64709a892cfdd"
+  }
+}

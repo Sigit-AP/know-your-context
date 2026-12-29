@@ -1,0 +1,138 @@
+# PROBE: f2-falsifier-dbstat
+# Command: cp /root/.hermes/cache/scratch/g11-wave12/kyc/rep1/L1-kyc/kyc.sqlite3 /tmp/l3probe/k.sqlite3 && python3 (dbstat before; DROP 8 candidate secondary indexes; VACUUM; dbstat after; row-count sanity)
+# Source store read-only; work performed on /tmp copy. Executed wave16 L3 planning.
+
+file bytes BEFORE: 1712128 (1.633 MiB)
+
+-- dbstat BEFORE (name, bytes) --
+    274432  graph_edges
+    258048  symbols
+    172032  unresolved_refs
+    151552  idx_graph_edges_target_kind
+    151552  idx_graph_edges_source_kind
+    118784  sqlite_autoindex_symbols_1
+    102400  idx_symbols_path
+     73728  idx_unresolved_source
+     53248  idx_symbols_name_tail
+     49152  idx_symbols_lower_name
+     40960  idx_symbols_kind
+     32768  idx_unresolved_target_name
+     16384  sqlite_schema
+     12288  files
+      4096  system_state
+      4096  symbols_watch
+      4096  sqlite_sequence
+      4096  sqlite_autoindex_system_state_1
+      4096  sqlite_autoindex_source_version_1
+      4096  sqlite_autoindex_relearn_offer_1
+      4096  sqlite_autoindex_node_revision_1
+      4096  sqlite_autoindex_node_leases_1
+      4096  sqlite_autoindex_invocation_journal_1
+      4096  sqlite_autoindex_files_1
+      4096  sqlite_autoindex_evidence_1
+      4096  sqlite_autoindex_event_log_1
+      4096  source_version_state
+      4096  source_version_fingerprint
+      4096  source_version
+      4096  schema_versions
+      4096  schema_migration
+      4096  relearn_offer_current
+      4096  relearn_offer
+      4096  node_revision_source_version
+      4096  node_revision
+      4096  node_relation_target
+      4096  node_relation_source
+      4096  node_relation
+      4096  node_leases_expiry
+      4096  node_leases
+      4096  invocation_journal_status
+      4096  invocation_journal_idempotency
+      4096  invocation_journal_heartbeat
+      4096  invocation_journal
+      4096  idx_unresolved_pending
+      4096  idx_invocation_journal_effective_key
+      4096  idx_files_path_rev
+      4096  idx_files_mtime
+      4096  idx_files_language
+      4096  idx_files_generated
+      4096  evidence_source_version
+      4096  evidence_node
+      4096  evidence
+      4096  event_log_knowledge_seq
+      4096  event_log_kind
+      4096  event_log_idempotency
+      4096  event_log
+
+-- indexes present on symbols/graph_edges/unresolved_refs --
+graph_edges: idx_graph_edges_source_kind
+graph_edges: idx_graph_edges_target_kind
+symbols: idx_symbols_kind
+symbols: idx_symbols_lower_name
+symbols: idx_symbols_name_tail
+symbols: idx_symbols_path
+symbols: sqlite_autoindex_symbols_1
+unresolved_refs: idx_unresolved_pending
+unresolved_refs: idx_unresolved_source
+unresolved_refs: idx_unresolved_target_name
+
+-- dropping 8 indexes: ['idx_symbols_kind', 'idx_symbols_path', 'idx_symbols_lower_name', 'idx_symbols_name_tail', 'idx_graph_edges_source_kind', 'idx_graph_edges_target_kind', 'idx_unresolved_source', 'idx_unresolved_target_name']
+
+file bytes AFTER drop+VACUUM: 1003520 (0.957 MiB)
+delta: 708608 B (0.676 MiB)
+
+-- dbstat AFTER (name, bytes) --
+    274432  graph_edges
+    258048  symbols
+    159744  unresolved_refs
+    106496  sqlite_autoindex_symbols_1
+     16384  sqlite_schema
+     12288  files
+      4096  system_state
+      4096  symbols_watch
+      4096  sqlite_sequence
+      4096  sqlite_autoindex_system_state_1
+      4096  sqlite_autoindex_source_version_1
+      4096  sqlite_autoindex_relearn_offer_1
+      4096  sqlite_autoindex_node_revision_1
+      4096  sqlite_autoindex_node_leases_1
+      4096  sqlite_autoindex_invocation_journal_1
+      4096  sqlite_autoindex_files_1
+      4096  sqlite_autoindex_evidence_1
+      4096  sqlite_autoindex_event_log_1
+      4096  source_version_state
+      4096  source_version_fingerprint
+      4096  source_version
+      4096  schema_versions
+      4096  schema_migration
+      4096  relearn_offer_current
+      4096  relearn_offer
+      4096  node_revision_source_version
+      4096  node_revision
+      4096  node_relation_target
+      4096  node_relation_source
+      4096  node_relation
+      4096  node_leases_expiry
+      4096  node_leases
+      4096  invocation_journal_status
+      4096  invocation_journal_idempotency
+      4096  invocation_journal_heartbeat
+      4096  invocation_journal
+      4096  idx_unresolved_pending
+      4096  idx_invocation_journal_effective_key
+      4096  idx_files_path_rev
+      4096  idx_files_mtime
+      4096  idx_files_language
+      4096  idx_files_generated
+      4096  evidence_source_version
+      4096  evidence_node
+      4096  evidence
+      4096  event_log_knowledge_seq
+      4096  event_log_kind
+      4096  event_log_idempotency
+      4096  event_log
+
+-- row counts (sanity, must be unchanged) --
+files 45
+symbols 2069
+graph_edges 2227
+unresolved_refs 1279

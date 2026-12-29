@@ -1,0 +1,34 @@
+{
+  "schema": "headroom-path-scoped-eligibility/v1",
+  "artifact_kind": "internal_ingestion_eligibility",
+  "source": {
+    "repo": "/root/src/headroom",
+    "head": "df11f2749862a0090db11f7fca3e7dc42a75b612",
+    "worktree_status": "clean",
+    "tracked_file_count": 2641,
+    "tracked_path_listing_sha256": "9bfb52f8e80ceb39a194b3ba52ea2d87785411c48ac60b40650522c86acc3a19"
+  },
+  "authorization_basis": "Existing user authorization recorded in docs/plans/FINISH-COORDINATOR.md covers reversible internal benchmarking and acquiring public sources. This is not legal approval and assumes no signature.",
+  "license_evidence": [
+    {"path":"LICENSE","sha256":"f14dd440c8e3152b4d4d324615de8251ddb011dc81f484daad0b6902093539cc","license":"Apache-2.0","scope":"Headroom Contributors repository work; reproduction, use and derivative-work grant subject to license conditions."},
+    {"path":"NOTICE","sha256":"88dc0f4a90a8742dcdd1c61e19050b73a9dba7e45ec9ac41a62ba0ae005aa6aa","scope":"Repository attribution plus identified MIT, BSD-3-Clause and Apache-2.0 components; warns that some pretrained models can have additional restrictions."},
+    {"path":"plugins/headroom-oauth2/LICENSE","sha256":"dfa3dd92e0891b331d57e9e36a671642077da67619d2154a88ec80c8cc5daca4","license":"Apache-2.0","scope":"Plugin SPDX declaration; says it matches upstream Headroom license."},
+    {"path":"headroom/dashboard/static/tailwind.min.js","scope":"NOTICE identifies vendored Tailwind CSS 3.4.17 as MIT; file carries MIT notices."},
+    {"path":"headroom/dashboard/static/alpine.min.js","scope":"NOTICE identifies vendored Alpine.js 3.13.3 as MIT."},
+    {"path":"headroom/evals/datasets.py","scope":"Inline text identifies CC-BY-NC-SA-4.0 (non-commercial)."},
+    {"path":"sbom/headroom-python-licenses.csv","scope":"Tracked SBOM includes Other/Proprietary and UNKNOWN dependency entries; it is not a grant."},
+    {"path":"sbom/headroom-sbom.spdx.json","scope":"Generated SBOM includes NOASSERTION conclusions; it is not a grant."}
+  ],
+  "default_decision": "excluded_unless_rule_matches",
+  "precedence": "Exclusions override broad includes; exact permissive evidence is required for exceptions.",
+  "rules": [
+    {"id":"R1","decision":"eligible_internal_ingestion","include":["headroom/**","crates/**","plugins/headroom-oauth2/**","tests/**","benchmarks/**","docs/**","wiki/**","scripts/**","deploy/**","e2e/**","README.md","README.id.md","CONTRIBUTING.md","CODE_OF_CONDUCT.md","SECURITY.md","RUST_DEV.md","Makefile","Dockerfile","docker-compose.yml","Cargo.toml","pyproject.toml","package manifests","tracked source/configuration files"],"conditions":["tracked at pinned HEAD","repository-authored or covered by the repository Apache-2.0 evidence","internal ingestion only; do not redistribute corpus contents","retain LICENSE and NOTICE attribution when copied"]},
+    {"id":"R2","decision":"eligible_internal_ingestion","include":["headroom/dashboard/static/tailwind.min.js","headroom/dashboard/static/alpine.min.js"],"conditions":["internal test inputs or implementation fixtures only","preserve the applicable MIT notices","does not establish eligibility for model/data content"]},
+    {"id":"X1","decision":"excluded_restrictive_or_uncertain","exclude":["headroom/evals/datasets.py","dataset/content paths named or loaded by it"],"reason":"Explicit CC-BY-NC-SA-4.0 non-commercial scope is not treated as covered by Apache-2.0."},
+    {"id":"X2","decision":"excluded_vendor_or_dependency","exclude":["sbom/**","Cargo.lock","uv.lock","docs/bun.lock","dependency/package caches","downloaded artifacts"],"reason":"Metadata and lock records do not grant rights to referenced dependency content; SBOM has proprietary, UNKNOWN and NOASSERTION entries."},
+    {"id":"X3","decision":"excluded_generated","exclude":["tracked generated outputs","release-generated changelog sections","generated reports","benchmark result outputs","paths explicitly marked auto-generated"],"reason":"Generated provenance is not a license grant and may contain third-party or run-specific material."},
+    {"id":"X4","decision":"excluded_vendor_or_uncertain","exclude":["nested vendor/** or vendored/**","third-party subtrees","files with a distinct license/copyright without exact-scope notice"],"reason":"Do not infer from the repository license; review exact component evidence first. R2 is the explicit documented exception."},
+    {"id":"X5","decision":"excluded_restrictive_or_uncertain","exclude":["proprietary","non-commercial","UNKNOWN","NOASSERTION","model-training-data","credentials","telemetry","user data","secrets"],"reason":"Restrictive or uncertain scope; no blanket owner gate and no invented approval."}
+  ],
+  "operational_notes":["This classifies internal ingestion eligibility, not legal advice, redistribution permission, or approval.","All products must receive identical bytes per level; exclude data rather than silently substituting it.","Recompute HEAD, tracked-list hash and license hashes before reuse."]
+}

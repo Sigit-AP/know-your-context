@@ -1,0 +1,503 @@
+{
+  "schema": "wave5-capacity-audit/v1",
+  "audit_kind": "independent_recomputation",
+  "generated_utc": "2026-11-25",
+  "repo_head": "4064f32",
+  "authority": "docs/plans/FINISH-COORDINATOR.md (Work selection and execution)",
+  "independence_note": "Every capacity number here was recomputed from the seven pinned git trees with `git ls-tree` + `git cat-file`. Prior artifacts were read only to learn what to test, never as an input to a total. The one exception is the eligibility *decision* for the three REVIEWED sources, which is itself the reviewed artifact; its recorded sha256/bytes/loc were re-verified against the blobs (0 mismatches), not trusted.",
+  "definitions": {
+    "loc": "raw newline count, data.count(b'\\n') on the committed blob. Matches wave3 loc_convention. Not splitlines(), not language-aware.",
+    "text": "blob is non-empty, contains no NUL anywhere, and decodes as UTF-8. Used for the four unreviewed sources.",
+    "dedupe": "globally unique sha256 of the blob content; first occurrence in (source_id, path) order wins.",
+    "reading_1_all_types": "four unreviewed sources filtered ONLY by the declared path exclusions (rtk engine/ proxy/ .claude/; pm-skills .github/ .docs/; skills .changeset/) with all file types kept.",
+    "reading_2_text_only": "reading 1 plus the text filter above. This is the reading closest to the prior tick's phrase 'text/code' and is the one used for the headline numbers."
+  },
+  "pins": {
+    "all_seven_verified": true,
+    "method": "computed sha256 over sorted (relative_path || NUL || sha256(blob)) for each pinned commit and compared to canonical-inventory.json tree_sha256",
+    "sources": {
+      "graphify": {
+        "commit": "10130e79ed9caf8f60d998073e097531eaa1a395",
+        "tracked_files": 1068,
+        "tree_sha256_match": true
+      },
+      "codegraph": {
+        "commit": "c30696703dcc01814d2531e24481fcbdd33572f7",
+        "tracked_files": 1695,
+        "tree_sha256_match": true
+      },
+      "headroom": {
+        "commit": "df11f2749862a0090db11f7fca3e7dc42a75b612",
+        "tracked_files": 2641,
+        "tree_sha256_match": true
+      },
+      "pm-skills": {
+        "commit": "07b34f64ee828df08953f505b7f747aef85ae7c6",
+        "tracked_files": 161,
+        "tree_sha256_match": true
+      },
+      "rtk": {
+        "commit": "f16becacd2f40616839333b3e0e281e40a0bc823",
+        "tracked_files": 798,
+        "tree_sha256_match": true
+      },
+      "skills": {
+        "commit": "49dd158d1076134a641b33efb035946536778336",
+        "tracked_files": 190,
+        "tree_sha256_match": true
+      },
+      "superpowers": {
+        "commit": "bb92a77741419a4ab5f06e711a283343f1ada0c3",
+        "tracked_files": 238,
+        "tree_sha256_match": true
+      }
+    }
+  },
+  "hash_verification": {
+    "sample_method": "deterministic even stride across each source's path-sorted eligible population, re-read one blob at a time with `git cat-file blob <sha>`",
+    "sample_per_source": 64,
+    "sample_total": 192,
+    "sample_mismatches": 0,
+    "sample_detail": {
+      "graphify": {
+        "population": 748,
+        "sampled": 64,
+        "mismatches": 0
+      },
+      "codegraph": {
+        "population": 1567,
+        "sampled": 64,
+        "mismatches": 0
+      },
+      "headroom": {
+        "population": 2326,
+        "sampled": 64,
+        "mismatches": 0
+      }
+    },
+    "full_population_crosscheck": {
+      "records_resolved_against_pinned_trees": 4641,
+      "records_absent_from_tree": 0,
+      "sha256_plus_bytes_mismatches": 0,
+      "headroom_loc_vs_blob_checked": 2326,
+      "headroom_loc_mismatches": 0
+    },
+    "note": "The contract asked for >=40 blobs per source; 64 per source were re-hashed, and as a bonus all 4,641 reviewed-eligibility records were resolved against the pinned trees with 0 mismatches. Wave3's loc backfill is therefore independently confirmed, not merely assumed."
+  },
+  "claim_a": {
+    "verdict": "CONFIRMED",
+    "claimed": {
+      "unique_contents": 4633,
+      "loc": 1506176,
+      "bytes": 63890417
+    },
+    "recomputed": {
+      "unique_contents": 4633,
+      "loc": 1506176,
+      "bytes": 63890417
+    },
+    "exact_match": true,
+    "construction": "748 graphify + 1567 codegraph + 2326 headroom eligible records = 4641; drop 3 zero-byte graphify files = 4638 non-empty; dedupe by sha256 removes 5 duplicate contents = 4633 unique.",
+    "duplicates_removed": [
+      {
+        "source_id": "codegraph",
+        "path": "telemetry-worker/tsconfig.json",
+        "bytes": 419
+      },
+      {
+        "source_id": "graphify",
+        "path": "tests/fixtures/cpp_logger/b/Logger.cpp",
+        "bytes": 43
+      },
+      {
+        "source_id": "graphify",
+        "path": "tests/fixtures/cpp_logger/b/Logger.h",
+        "bytes": 42
+      },
+      {
+        "source_id": "graphify",
+        "path": "tools/skillgen/fragments/always-on/gemini-md.md",
+        "bytes": 1159
+      },
+      {
+        "source_id": "graphify",
+        "path": "tools/skillgen/fragments/extra/.gitkeep",
+        "bytes": 77
+      }
+    ],
+    "precision_note": "The three quoted figures are exactly the unique-content totals, and they equal wave4/level-plan-fair-share.json levels.L3.actual. They are however not the artifact's `pool` block verbatim: pool.file_count=4638, pool.loc=1506211, pool.bytes=63892157 because the pool block counts the 5 duplicate records (1,740 B / 35 loc) before dedupe. pool.unique_content_count=4633 is where 4633 comes from. Substance confirmed; the citation is to the unique-content view rather than to pool.loc/pool.bytes."
+  },
+  "claim_b": {
+    "verdict": "REFUTED",
+    "finding": "The four unreviewed sources hold MORE than the claimed figures in every source and in total. A figure below the true count cannot be an upper bound; the claim's direction of error makes it an underestimate, not a ceiling.",
+    "claimed_total": {
+      "files": 976,
+      "loc": 267901,
+      "bytes": 10630000,
+      "mb": 10.63
+    },
+    "recomputed_total_reading_2_text_only": {
+      "files": 1193,
+      "loc": 279482,
+      "bytes": 11044705,
+      "mb": 11.04
+    },
+    "recomputed_total_reading_1_all_types": {
+      "files": 1198,
+      "loc": 280194,
+      "bytes": 11129781,
+      "mb": 11.13
+    },
+    "delta_vs_claim_reading_2": {
+      "files": 217,
+      "loc": 11581,
+      "bytes": 414705
+    },
+    "per_source": {
+      "pm-skills": {
+        "claimed": {
+          "files": 151,
+          "loc": 13724,
+          "bytes": 630000
+        },
+        "recomputed": {
+          "files": 154,
+          "loc": 13755,
+          "bytes": 631386
+        },
+        "delta": {
+          "files": 3,
+          "loc": 31,
+          "bytes": 1386
+        }
+      },
+      "rtk": {
+        "claimed": {
+          "files": 455,
+          "loc": 196528,
+          "bytes": 7320000
+        },
+        "recomputed": {
+          "files": 633,
+          "loc": 206640,
+          "bytes": 7679340
+        },
+        "delta": {
+          "files": 178,
+          "loc": 10112,
+          "bytes": 359340
+        }
+      },
+      "skills": {
+        "claimed": {
+          "files": 164,
+          "loc": 9812,
+          "bytes": 720000
+        },
+        "recomputed": {
+          "files": 171,
+          "loc": 10021,
+          "bytes": 730302
+        },
+        "delta": {
+          "files": 7,
+          "loc": 209,
+          "bytes": 10302
+        }
+      },
+      "superpowers": {
+        "claimed": {
+          "files": 206,
+          "loc": 47837,
+          "bytes": 1960000
+        },
+        "recomputed": {
+          "files": 235,
+          "loc": 49066,
+          "bytes": 2003677
+        },
+        "delta": {
+          "files": 29,
+          "loc": 1229,
+          "bytes": 43677
+        }
+      }
+    },
+    "attribution_probe": {
+      "question": "was a different but coherent rule used, or are the numbers unreproducible?",
+      "method": "brute-forced every subset of top-level directories and every subset of file extensions (up to size 7) against each claimed (files, loc) pair",
+      "result": "No path-exclusion set and no extension-filter set reproduces rtk 455/196,528, skills 164/9,812, or superpowers 206/47,837. For rtk, 4370 directory subsets hit 455 files but none also hits 196,528 loc; the closest is 199,700 (+3,172). For superpowers, 4177 subsets hit 206 files, closest loc 47,831 (-6). pm-skills 151/13724 IS reproducible but only by excluding extension-less files plus .gitattributes/.gitignore, i.e. by also dropping LICENSE — not by the declared .github//.docs/ rule, which yields 154/13,755.",
+      "conclusion": "The per-source figures are not the output of one stated, consistent filter. They are unreproducible from the pinned commits under any rule tested."
+    },
+    "max_compiled_code_note": "Unreviewed compiled-code (c/h/cc/cpp/hpp/go/rs/java/kt/cs/swift/scala/m) in the eligible universe: 542 files / 290,411 loc — a hard ceiling on L4 if the corpus must be 'real code'.",
+    "corroboration_parallel_review": {
+      "note": "A parallel wave5 track published per-file eligibility artifacts for the four sources (wave5/{pm-skills,rtk,skills,superpowers}-eligibility.json). They were independently re-verified against the pinned blobs by this audit: 0 absent, 0 sha256, 0 byte, 0 loc mismatches.",
+      "verified_eligible": {
+        "pm-skills": {
+          "files": 155,
+          "loc": 13837,
+          "bytes": 625550
+        },
+        "rtk": {
+          "files": 672,
+          "loc": 212394,
+          "bytes": 7750027
+        },
+        "skills": {
+          "files": 167,
+          "loc": 8133,
+          "bytes": 620763
+        },
+        "superpowers": {
+          "files": 231,
+          "loc": 47750,
+          "bytes": 1941162
+        },
+        "total": {
+          "files": 1225,
+          "loc": 282114,
+          "bytes": 10937502,
+          "deduped_files": 1224,
+          "deduped_loc": 282113,
+          "deduped_bytes": 10937480
+        }
+      },
+      "relation_to_claim_b": "This finer review lands at 1,224 deduped files / 282,113 loc / 10.94 MB — further from the claimed 976 than this audit's coarser reading (1,193), and on the same side. Two independent rule sets both exceed the claimed 'upper bound', so claim B fails under either definition.",
+      "u4_with_parallel_review": {
+        "files": 5857,
+        "loc": 1788289,
+        "bytes": 74827897,
+        "mb": 74.83,
+        "l3": "FEASIBLE",
+        "l4": "INFEASIBLE (loc -329,309 / bytes -1,972,103; files +720)"
+      }
+    }
+  },
+  "claim_c": {
+    "verdict": "PARTIAL",
+    "arithmetic_on_its_own_inputs": {
+      "files": {
+        "4,633 + 976": 5609,
+        "stated": 5609,
+        "ok": true
+      },
+      "loc": {
+        "1,506,176 + 267,901": 1774077,
+        "stated": 1774077,
+        "ok": true
+      },
+      "bytes": {
+        "63,890,417 + 10,630,000": 74520417,
+        "stated_mb": 74.52,
+        "ok": true
+      }
+    },
+    "corrected_universe": {
+      "reading_2_text_only": {
+        "files": 5826,
+        "loc": 1785658,
+        "bytes": 74935122,
+        "mb": 74.94
+      },
+      "reading_1_all_types": {
+        "files": 5831,
+        "loc": 1786370,
+        "bytes": 75020198,
+        "mb": 75.02
+      },
+      "note": "Both readings are close to the claim because the claim's own understatement (+217 files, +11,581 loc) is small relative to the L3/L4 gaps; the claim's CONCLUSION survives its wrong inputs, which is why this is PARTIAL and not REFUTED."
+    },
+    "l3_feasible": {
+      "verdict": "CONFIRMED",
+      "on_corrected_universe": {
+        "files": "5826/5000 (+826)",
+        "loc": "1785658/294082 (+1491576)",
+        "bytes": "74935122/20000000 (+54935122)"
+      },
+      "but": "L3 is NOT feasible on the three reviewed sources alone (4,633 files < 5,000, short by exactly 367 — which is what wave4/level-plan-fair-share.json already reports as INSUFFICIENT_CAPACITY). L3 only becomes feasible if the four UNREVIEWED sources are admitted, i.e. it depends on a licence/eligibility review that has not happened."
+    },
+    "l4_infeasible": {
+      "verdict": "CONFIRMED_IN_CONCLUSION / REFUTED_AS_STATED",
+      "shortfall_on_corrected_universe": {
+        "loc": 331940,
+        "bytes": 1864878,
+        "files": "not short — 5826 available vs 5137 required (+689)"
+      },
+      "binding_axes": [
+        "loc",
+        "bytes"
+      ],
+      "not_binding": [
+        "files"
+      ],
+      "error_in_prior_framing": "The previous tick's 'short 504 files' measured L4's file count against the reviewed pool alone (4,633 vs 5,137). Once the four unreviewed sources are added there is no file shortfall at all. L4's real binding constraints are LOC (short 331,940) and BYTES (short 1,864,878). The current tick's claim is right to move off file count, but its stated reason ('2,117,598 loc exceeds the entire universe's 1,774,077 loc') is quantitatively wrong even on its own universe: the true union loc is 1,785,658.",
+      "stronger_form_claim": {
+        "as_written": "L4 is unreachable regardless of selection, dedupe, or nesting",
+        "verdict": "REFUTED_AS_STATED",
+        "why": "It is not 'regardless of selection'. L4 is reachable inside the seven pinned repositories if the eligibility rulings are relaxed. Full tracked tree: 6,483 nonempty deduped files / 4,831,244 loc / 288,570,831 B — L4 passes all three minima with large margins (loc +2,713,646). Even after dropping all 29 codegraph generated tree-sitter tables: 6,454 / 2,468,178 loc / 210,708,694 B — L4 still passes. L4's infeasibility is therefore a consequence of the path-scoped eligibility exclusions plus the 76.8 MB byte floor, NOT an intrinsic property of the corpus.",
+        "correct_form": "Within the reviewed-eligible plus unreviewed-text universe, L4 is unreachable on loc and bytes at any selection, dedupe or nesting. It is reachable in the broader tracked tree."
+      }
+    },
+    "l5_l6": {
+      "verdict": "CONFIRMED",
+      "l5": {
+        "files": "5826/10274 (short 4448)",
+        "loc": "1785658/4235196 (short 2449538)",
+        "bytes": "74935122/153600000 (short 78664878)"
+      },
+      "l6": {
+        "files": "5826/20548 (short 14722)",
+        "loc": "1785658/8470392 (short 6684734)",
+        "bytes": "74935122/307200000 (short 232264878)"
+      },
+      "raw_universe_check": {
+        "l5_files_short": 3791,
+        "l6_files_short": 14065,
+        "note": "even the full tracked tree cannot meet L5/L6 file counts, so those are unreachable in the strong sense that L4 is not."
+      }
+    }
+  },
+  "nesting_analysis": {
+    "question": "can L4 be a nested superset of L3 under any construction?",
+    "answer": "No, not within the eligible universe; and nesting cannot help even in principle.",
+    "increment": {
+      "files": 137,
+      "loc": 1823516,
+      "bytes": 56800000,
+      "required_loc_per_extra_file": 13310.3,
+      "best_available_from_137_loc_richest_eligible_files": 468118,
+      "coverage": "25.7% of the required increment",
+      "eligible_files_with_loc_at_or_above_13310": 2,
+      "largest_eligible_file_loc": 28056
+    },
+    "why_nesting_cannot_help": "Nesting only ever permits FEWER additions than an independent selection, never more. The ceiling is set by the independent case: the 5,137 loc-richest eligible files total 1,777,697 loc, which is 339,901 short of L4's 2,117,598. Taking all 5,826 eligible files gives 1,785,658 — still 331,940 short. So L4 fails on loc even with the whole eligible universe in play.",
+    "raw_universe_case": "In the full tracked tree nesting IS arithmetically possible: the 137 loc-richest files total 3,280,624 loc. But that increment is supplied by codegraph's generated tree-sitter parser tables (top 3 alone = 2,142,706 loc), which codegraph's own reviewed rule excludes as vendor-grammar/generated. So the only construction that satisfies L4 nests it over generated code the eligibility review rejects."
+  },
+  "l4_provenance": {
+    "verdict": "Neither an authored escalation step nor a transcription error — L4 is a frozen one-off MEASUREMENT of a different, ad-hoc corpus.",
+    "primary_evidence": {
+      "path": "docs/research/stress-3-products.md",
+      "line": 16,
+      "quote": "L4 SUPER | korpus real terbesar yang bisa dirakit di host: union sha256-dedup `/root/src` + `/usr/lib/python3.10` + site-packages graphify + `src/tests` kyc (112 duplikat dibuang) | 5.137 | 2.117.598 | 76,8 MB",
+      "meaning": "L4's three minima are literally the measured totals of the 2026-11-19 stress corpus: a host-wide union that included /usr/lib/python3.10 and site-packages, i.e. files that are not in any of the seven pinned repositories."
+    },
+    "corroborating_evidence": {
+      "path": "docs/research/reference-repo-coverage-audit.md",
+      "line": 95,
+      "quote": "The stress report provides actual counts for the shared stress corpus (for example, L4 has 5,137 files and 2,117,598 LOC ...). Those are product/corpus measurements",
+      "meaning": "The repo itself calls these measurement outputs, not design targets."
+    },
+    "density_reconciliation": {
+      "l1_l3_density": {
+        "loc_per_file": 58.8,
+        "bytes_per_file": 4000,
+        "bytes_per_loc": 68.0,
+        "character": "synthetic deterministic Python modules (gen_corpus.py, seed 7) — prose-like uniformity"
+      },
+      "l4_l6_density": {
+        "loc_per_file": 412.22,
+        "bytes_per_file": 14950,
+        "bytes_per_loc": 36.27,
+        "character": "matches compiled-code density (measured eligible compiled code: 37.10 bytes/loc; staged vscode/src: 363 loc/file, 16,943 B/file)"
+      },
+      "conclusion": "The 7.0x density jump is fully explained by the corpus swap, not by an editing slip. L4-L6 form their own ladder anchored on L4: L5 = exactly 2x L4 and L6 = exactly 2x L5 on all three axes (files 5137->10274->20548, loc 2117598->4235196->8470392, bytes 76.8M->153.6M->307.2M). L4's file count is 5,137 = 5,000 + 137, not a doubling, which is consistent with an observed count rather than a designed increment."
+    },
+    "numerical_ratios": {
+      "l4_loc_over_l3_loc": 7.2007,
+      "l4_bytes_over_l3_bytes": 3.84,
+      "l4_files_over_l3_files": 1.0274,
+      "note": "The prompt's '620%' is the INCREMENT (1,823,516 / 294,082 = 620.1%) rather than the ratio; L4's total loc is 720% of L3's, and the per-file density ratio is 7.01x. All three statements are arithmetically fine; the 620% reading is the increment-vs-total one."
+    },
+    "what_would_decide_it": [
+      "git blame / git log of bench/competitive/levels.py — IMPOSSIBLE: the entire bench/competitive/ tree is untracked (git ls-files returns 0 files for bench/competitive/corpus and for levels.py; git log for that path is empty). There is no commit history for the constant.",
+      "The originating plan doc that derives 2,117,598 — FOUND: docs/research/stress-3-products.md:16, via docs/research/reference-repo-coverage-audit.md:95. The derivation is a corpus measurement, not an extrapolation from L3.",
+      "The stress corpus generator scratch/stress3/gen_corpus.py — ABSENT from this host, so the L1-L3 synthetic corpora and the L4 union cannot be regenerated byte-for-byte.",
+      "Reassembly of the L4 union today yields 7,098 files / 5,120,367 loc / 299.3 MB because /root/src has grown since 2026-11-19 — confirming 5,137/2,117,598 was a point-in-time snapshot, not a reproducible invariant."
+    ],
+    "integrity_of_the_pin": {
+      "levels_py_sha256": "89d5b9e103696b71af600a4c141b08be459aefaf759e4c9c84b674e8e646c35c",
+      "matches_canonical_inventory_source_sha256": true,
+      "requirements_sha256_matches_canonical_compact_json": true,
+      "caveat": "The pin is internally consistent but pins an UNTRACKED file, so the contract's own history is unauditable by git. That is the structural reason the L4 provenance question could only be answered from a research doc."
+    }
+  },
+  "corrections_to_prior_artifacts": [
+    {
+      "artifact": ".superpowers/finish-loop/wave5/ (the previous tick's claim B figures)",
+      "severity": "material",
+      "wrong": "four unreviewed sources = upper bound 976 files / 267,901 loc / 10.63 MB; rtk 455/196,528, skills 164/9,812, superpowers 206/47,837",
+      "corrected": "1,193 files / 279,482 loc / 11.04 MB (text-only) or 1,198 / 280,194 / 11.13 MB (all types); rtk 633/206,640, skills 171/10,021, superpowers 235/49,066",
+      "impact": "Direction is wrong for an 'upper bound': the true value is 18% HIGHER in files. Harmless for the L3/L4 verdicts because both sets still fail L4, but the numbers must not be cited as a ceiling."
+    },
+    {
+      "artifact": "prior tick framing 'L4 short 504 files'",
+      "severity": "material",
+      "wrong": "file count treated as L4's binding constraint",
+      "corrected": "files are NOT short in the corrected union (5,826 available vs 5,137 required). L4 is short on loc (331,940) and bytes (1,864,878).",
+      "impact": "The 'stronger form' claim is right to abandon file-count reasoning, but the replacement reason must be loc+bytes."
+    },
+    {
+      "artifact": "claim C's 'L4 unreachable regardless of selection, dedupe, or nesting'",
+      "severity": "material",
+      "wrong": "asserts an intrinsic capacity property of the corpus",
+      "corrected": "the full tracked tree passes L4 on all three minima (4,831,244 loc, 288.6 MB) even with generated trees excluded (2,468,178 loc, 210.7 MB). L4's infeasibility comes from the eligibility exclusions plus the 76.8 MB floor.",
+      "impact": "Changes the remediation: L4 is not a hard physical wall, it is an eligibility/byte-floor wall."
+    },
+    {
+      "artifact": "bench/competitive/corpus/canonical-inventory.json (not wrong, but under-specified)",
+      "severity": "informational",
+      "wrong": "requirements_binding pins source_sha256 of an untracked file",
+      "corrected": "no correction; the hash is valid",
+      "impact": "L4-L6 minima are frozen measurements of a superseded ad-hoc corpus, and nothing in the contract records that origin."
+    }
+  ],
+  "universe_ladder": {
+    "note": "ordered from most permissive to most restrictive; each row is a real recomputable set",
+    "rows": [
+      {
+        "id": "V0_all_tracked",
+        "files": 6483,
+        "loc": 4831244,
+        "bytes": 288570831,
+        "l4": "FEASIBLE"
+      },
+      {
+        "id": "V1_all_minus_generated_grammars",
+        "files": 6454,
+        "loc": 2468178,
+        "bytes": 210708694,
+        "l4": "FEASIBLE"
+      },
+      {
+        "id": "V2_text_only",
+        "files": 6416,
+        "loc": 4449586,
+        "bytes": 176720755,
+        "l4": "FEASIBLE"
+      },
+      {
+        "id": "V3_reviewed_eligible_only",
+        "files": 4633,
+        "loc": 1506176,
+        "bytes": 63890417,
+        "l4": "INFEASIBLE",
+        "l3": "INFEASIBLE (files short 367)"
+      },
+      {
+        "id": "U4_reviewed_plus_four_text",
+        "files": 5826,
+        "loc": 1785658,
+        "bytes": 74935122,
+        "l4": "INFEASIBLE (loc -331,940 / bytes -1,864,878)",
+        "l3": "FEASIBLE"
+      }
+    ]
+  },
+  "verdicts": {
+    "A_eligible_pool_4633_1506176_63890417": "CONFIRMED (exact; 192-blob sample re-hash 0 mismatches, plus all 4,641 records resolved against pinned trees with 0 mismatches)",
+    "B_unreviewed_upper_bound_976_267901_10.63MB": "REFUTED (true figures are 1,193 / 279,482 / 11.04 MB text-only; every per-source figure understated; no path- or extension-filter reproduces rtk/skills/superpowers)",
+    "C_pool_plus_four_and_L4_unreachable": "PARTIAL (arithmetic on its own inputs correct; L3 feasible CONFIRMED; L4 infeasible on loc+bytes CONFIRMED; but 'unreachable regardless of selection/dedupe/nesting' REFUTED — the tracked tree passes L4, and files are not the binding axis)",
+    "L4_nested_superset_of_L3": "NO within the eligible universe (137 extra files would need 13,310 loc each; the 137 richest eligible files supply 25.7% of that). Nesting cannot help, because it only permits fewer additions.",
+    "L4_origin": "Frozen 2026-11-19 measurement of an ad-hoc host union (docs/research/stress-3-products.md:16), not an authored L3 escalation and not a transcription error. Unauditable by git because levels.py is untracked."
+  }
+}

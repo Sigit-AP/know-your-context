@@ -1,0 +1,33 @@
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.prefix, expected /root/know-your-context/.venv, got /root/know-your-context/scratch/rerank-proto/../../.venv
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.exec_prefix, expected /root/know-your-context/.venv, got /root/know-your-context/scratch/rerank-proto/../../.venv
+n queries 484   candidate rows 3253   folds 5   L2 1.0
+harness identity check (original order): mrr@10 0.3535 ndcg@10 0.4676 recall@10 0.8347
+
+feature set            mrr@10 [95% CI]           ndcg@10   recall@10  delta-vs-kyc
+rank_prior_only        0.3535 [0.3250, 0.3833]   0.4676    0.8347     +0.0000 [+0.0000, +0.0000]
+store_only             0.3829 [0.3525, 0.4138]   0.4909    0.8347     +0.0294 [-0.0005, +0.0587]
+query_only             0.3817 [0.3521, 0.4126]   0.4896    0.8347     +0.0282 [-0.0034, +0.0606]
+all_no_rank_prior      0.3817 [0.3519, 0.4126]   0.4897    0.8347     +0.0282 [-0.0010, +0.0573]
+all                    0.3670 [0.3378, 0.3972]   0.4780    0.8347     +0.0135 [-0.0085, +0.0359]
+
+per fold — feature set `all`
+fold  train  test  repos  positives  mrr@10   base     delta
+   0   2602   651     72         87  0.3846  0.3770  +0.0076
+   1   2602   651     73         83  0.4091  0.3644  +0.0447
+   2   2602   651     73         74  0.3309  0.3041  +0.0268
+   3   2603   650     72         82  0.4046  0.3810  +0.0236
+   4   2603   650     72         78  0.3337  0.3702  -0.0364
+
+in-sample vs out-of-fold (feature set `all`)
+  in-sample  mrr@10 0.3788   oof mrr@10 0.3670
+
+vs opponents, out-of-fold `all` (per-query MRR@10 / nDCG@10)
+opponent    metric     kyc+rerank  opponent   delta      cliff    p        holm     reject
+codegraph   mrr@10     0.3670    0.3626   +0.0044  +0.0059  0.943  0.943  False
+codegraph   ndcg@10    0.4780    0.4623   +0.0157  +0.0059  0.417  0.917  False
+graphify    mrr@10     0.3670    0.3532   +0.0137  +0.0332  0.306  0.917  False
+graphify    ndcg@10    0.4780    0.4465   +0.0315  +0.0332  0.0354  0.141  False
+  ADEQUATE — 484 paired samples support claims about |d| >= 0.13 at 80% power; smaller effects remain untested in this cell (absence of evidence is not evidence of absence).
+  ceiling (perfect rerank inside the retrieved set) = recall@10 = 0.8347
+
+wrote data/oof.json

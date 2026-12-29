@@ -1,0 +1,68 @@
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.prefix, expected /root/know-your-context/.venv, got /root/know-your-context/scratch/rerank-proto/../../.venv
+<frozen site>:101: RuntimeWarning: Unexpected value in sys.exec_prefix, expected /root/know-your-context/.venv, got /root/know-your-context/scratch/rerank-proto/../../.venv
+feature                    mean       sd  pos-mean  neg-mean  source
+name_exact_in_query       1.000    0.000     1.000     1.000  symbols.name vs query
+name_token_cov            1.000    0.000     1.000     1.000  symbols.name tokens
+name_len                 14.546   58.000    13.584    14.682  symbols.name
+body_use                  0.186    1.000     0.210     0.182  query text (masked file)
+body_call                 0.201    1.000     0.245     0.194  query text
+body_attr                 0.062    1.000     0.082     0.060  query text
+import_pos                0.121    1.000     0.164     0.114  query import order
+seg_token_cov             0.683    0.857     0.657     0.687  paths.path tokens
+stem_in_query             0.001    1.000     0.002     0.001  paths.path basename
+module_imported           0.100    1.000     0.109     0.099  paths.path vs import lines
+path_depth                3.004    8.000     2.861     3.024  paths.path
+syms_in_file              7.218  249.000     7.990     7.109  symbols GROUP BY path
+kind_bonus                0.806    1.000     0.790     0.809  kinds.kind
+is_class                  0.536    1.000     0.550     0.534  kinds.kind
+is_function               0.341    1.000     0.319     0.344  kinds.kind
+is_method                 0.000    0.000     0.000     0.000  kinds.kind
+is_constant               0.074    1.000     0.062     0.075  kinds.kind
+degree_norm               0.370    1.000     0.465     0.357  graph_edges degree
+indeg_norm                0.126    1.000     0.179     0.118  graph_edges in-degree
+rank_inv                  0.358    0.900     0.424     0.349  product's own ranking
+in_pool                   0.951    1.000     0.931     0.953  symbols join
+
+single-feature ranker MRR@10 (higher/lower direction chosen per feature, no fitting)
+  name_exact_in_query    desc  0.3535
+  name_exact_in_query    asc   0.3535
+  name_token_cov         desc  0.3535
+  name_token_cov         asc   0.3535
+  name_len               desc  0.3545
+  name_len               asc   0.3808
+  body_use               desc  0.3858
+  body_use               asc   0.3627
+  body_call              desc  0.3571
+  body_call              asc   0.3596
+  body_attr              desc  0.3586
+  body_attr              asc   0.3448
+  import_pos             desc  0.3568
+  import_pos             asc   0.3744
+  seg_token_cov          desc  0.3542
+  seg_token_cov          asc   0.3764
+  stem_in_query          desc  0.3551
+  stem_in_query          asc   0.3535
+  module_imported        desc  0.3576
+  module_imported        asc   0.3520
+  path_depth             desc  0.3562
+  path_depth             asc   0.3595
+  syms_in_file           desc  0.3889
+  syms_in_file           asc   0.3454
+  kind_bonus             desc  0.3385
+  kind_bonus             asc   0.3723
+  is_class               desc  0.3596
+  is_class               asc   0.3527
+  is_function            desc  0.3406
+  is_function            asc   0.3617
+  is_method              desc  0.3535
+  is_method              asc   0.3535
+  is_constant            desc  0.3500
+  is_constant            asc   0.3524
+  degree_norm            desc  0.3824
+  degree_norm            asc   0.3732
+  indeg_norm             desc  0.3557
+  indeg_norm             asc   0.3666
+  rank_inv               desc  0.3535
+  rank_inv               asc   0.3820
+  in_pool                desc  0.3519
+  in_pool                asc   0.3637

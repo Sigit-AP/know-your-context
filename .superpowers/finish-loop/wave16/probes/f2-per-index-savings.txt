@@ -1,0 +1,17 @@
+# PROBE: f2-per-index-savings
+# Command: for each candidate index: fresh copy of wave12 store -> DROP INDEX <name> -> VACUUM -> measure file bytes; plus 4 combination probes. Source read-only.
+# Executed wave16 L3 planning.
+
+baseline: 1712128 B (1.633 MiB)
+drop idx_symbols_kind                    -> 1560576 B (1.488 MiB), saved 151552 B (148.0 KiB)
+drop idx_symbols_path                    -> 1511424 B (1.441 MiB), saved 200704 B (196.0 KiB)
+drop idx_symbols_lower_name              -> 1552384 B (1.480 MiB), saved 159744 B (156.0 KiB)
+drop idx_symbols_name_tail               -> 1552384 B (1.480 MiB), saved 159744 B (156.0 KiB)
+drop idx_graph_edges_source_kind         -> 1466368 B (1.398 MiB), saved 245760 B (240.0 KiB)
+drop idx_graph_edges_target_kind         -> 1466368 B (1.398 MiB), saved 245760 B (240.0 KiB)
+drop idx_unresolved_source               -> 1531904 B (1.461 MiB), saved 180224 B (176.0 KiB)
+drop idx_unresolved_target_name          -> 1572864 B (1.500 MiB), saved 139264 B (136.0 KiB)
+combo conservative(kind+target_name)   -> 1531904 B (1.461 MiB), saved 180224 B (176.0 KiB)
+combo +unresolved_source               -> 1462272 B (1.395 MiB), saved 249856 B (244.0 KiB)
+combo +edges_source_kind               -> 1327104 B (1.266 MiB), saved 385024 B (376.0 KiB)
+combo +symbols_path                    -> 1236992 B (1.180 MiB), saved 475136 B (464.0 KiB)

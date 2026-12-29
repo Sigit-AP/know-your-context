@@ -1,0 +1,162 @@
+{
+  "schema": "competitive-quality-query-manifest.v1",
+  "level": "L1",
+  "corpus": {
+    "id": "l1-seven-source-seed7",
+    "sha256": "225a9f7a9b0a494f73c3fae795b70b97fb1b6d9cee4fb035129d96ea04719dc0",
+    "root": ".superpowers/finish-loop/wave5/corpus-L1/L1",
+    "file_count": 100,
+    "loc": 16860,
+    "sources": ["codegraph", "graphify", "headroom", "pm-skills", "rtk", "skills", "superpowers"]
+  },
+  "comparison": {
+    "mode": "equal-level",
+    "competitors": ["kyc", "graphify", "codegraph"]
+  },
+  "workload": {
+    "w1_count": 6,
+    "w2_count": 4,
+    "solo_w1_probes": ["q-l1-w1-exact-scenario", "q-l1-w1-caller-run-scenario", "q-l1-w1-crossfile-agentic-conversation"],
+    "notes": "Solo W1 probes are a flagged subset of the six W1 queries (plan finish-1-performance-hardware.md:45 '6 W1 + 4 W2; 3 solo W1 probes'). They run alone at concurrency 1 to measure solo_w1_p50; they are not additional queries."
+  },
+  "queries": [
+    {
+      "id": "q-l1-w1-exact-scenario",
+      "intent": "exact_symbol",
+      "workload": "W1",
+      "solo_probe": true,
+      "query": "Scenario",
+      "expected": {
+        "label": "relevant",
+        "answer_ids": ["file:headroom/benchmarks/bench_latency.py::Scenario"]
+      },
+      "evidence": "headroom/benchmarks/bench_latency.py:109-117 '@dataclass class Scenario: A benchmark scenario to measure.' — the only 'Scenario' class definition in the corpus (verified by reading the file; grep 'class Scenario' over the 4 corpus .py files returns only this hit)."
+    },
+    {
+      "id": "q-l1-w1-exact-latency-result",
+      "intent": "exact_symbol",
+      "workload": "W1",
+      "solo_probe": false,
+      "query": "LatencyResult",
+      "expected": {
+        "label": "relevant",
+        "answer_ids": ["file:headroom/benchmarks/bench_latency.py::LatencyResult"]
+      },
+      "evidence": "headroom/benchmarks/bench_latency.py:139-153 '@dataclass class LatencyResult: Result of benchmarking a single scenario.' — sole definition in the corpus."
+    },
+    {
+      "id": "q-l1-w1-caller-run-scenario",
+      "intent": "caller",
+      "workload": "W1",
+      "solo_probe": true,
+      "query": "run_scenario",
+      "expected": {
+        "label": "relevant",
+        "answer_ids": ["file:headroom/benchmarks/bench_latency.py::run_all"]
+      },
+      "evidence": "headroom/benchmarks/bench_latency.py:782 'result = run_scenario(pipeline, scenario, iterations=iterations, warmup=warmup)' inside 'def run_all' (line 758). grep 'run_scenario' over corpus .py files shows the only call site is inside run_all; all other hits are the def at line 697 and the docstring."
+    },
+    {
+      "id": "q-l1-w1-callee-run-all",
+      "intent": "callee",
+      "workload": "W1",
+      "solo_probe": false,
+      "query": "run_all",
+      "expected": {
+        "label": "relevant",
+        "answer_ids": [
+          "file:headroom/benchmarks/bench_latency.py::run_scenario",
+          "file:headroom/benchmarks/bench_latency.py::ProfilingPipeline"
+        ]
+      },
+      "evidence": "headroom/benchmarks/bench_latency.py:758-792 def run_all: line 775 'pipeline = ProfilingPipeline()' and line 782 'result = run_scenario(pipeline, scenario, ...)' are the two corpus-resident symbols invoked by run_all."
+    },
+    {
+      "id": "q-l1-w1-crossfile-agentic-conversation",
+      "intent": "cross_file",
+      "workload": "W1",
+      "solo_probe": true,
+      "query": "generate_agentic_conversation",
+      "expected": {
+        "label": "relevant",
+        "answer_ids": [
+          "file:headroom/benchmarks/__init__.py::generate_agentic_conversation",
+          "file:headroom/benchmarks/bench_latency.py::generate_scenarios",
+          "file:headroom/benchmarks/agent_cost_benchmark.py::benchmark_coding_agent_explosion",
+          "file:headroom/benchmarks/agent_cost_benchmark.py::benchmark_conversation_scaling"
+        ]
+      },
+      "evidence": "generate_agentic_conversation is imported from benchmarks.scenarios.conversations (NOT in the corpus — only 4 .py files exist under headroom/benchmarks/). Corpus-resident references: __init__.py:26 (re-export), bench_latency.py:586 (inside generate_scenarios), agent_cost_benchmark.py:187 (inside benchmark_coding_agent_explosion) and :483 (inside benchmark_conversation_scaling). This is the cross-file traversal target: one symbol touched by three corpus files."
+    },
+    {
+      "id": "q-l1-w1-ambiguous-main",
+      "intent": "ambiguous",
+      "workload": "W1",
+      "solo_probe": false,
+      "query": "main",
+      "expected": {
+        "label": "ambiguous",
+        "answer_ids": [
+          "file:headroom/benchmarks/bench_latency.py::main",
+          "file:headroom/benchmarks/agent_cost_benchmark.py::main",
+          "file:headroom/benchmarks/adversarial_ccr_tests.py::main"
+        ]
+      },
+      "evidence": "grep 'def main' over the corpus returns exactly three definitions: bench_latency.py:1182 'def main() -> int:', agent_cost_benchmark.py:841 'def main():', adversarial_ccr_tests.py:1838 'def main():'. Three equally-valid exact-symbol hits => ambiguous, not a single relevant answer."
+    },
+    {
+      "id": "q-l1-w2-text-do-not-track",
+      "intent": "text",
+      "workload": "W2",
+      "solo_probe": false,
+      "query": "DO_NOT_TRACK",
+      "expected": {
+        "label": "relevant",
+        "answer_ids": [
+          "file:codegraph/TELEMETRY.md",
+          "file:codegraph/README.md",
+          "file:codegraph/CHANGELOG.md",
+          "file:headroom/README.md",
+          "file:headroom/SECURITY.md"
+        ]
+      },
+      "evidence": "grep -rl 'DO_NOT_TRACK' over the corpus returns exactly these five files. codegraph/TELEMETRY.md:20 'export DO_NOT_TRACK=1 # the cross-tool standard — always honored' (also lines 36, 40, 84); headroom/SECURITY.md:95 'Disable with HEADROOM_BEACON=off, DO_NOT_TRACK=1, or ...'."
+    },
+    {
+      "id": "q-l1-w2-text-warm-cache-share",
+      "intent": "text",
+      "workload": "W2",
+      "solo_probe": false,
+      "query": "WARM_CACHE_SHARE",
+      "expected": {
+        "label": "relevant",
+        "answer_ids": ["file:headroom/benchmarks/agent_cost_benchmark.py::WARM_CACHE_SHARE"]
+      },
+      "evidence": "headroom/benchmarks/agent_cost_benchmark.py:57 'WARM_CACHE_SHARE = 0.95' (module constant, documented lines 51-56); referenced again at lines 91, 102-103, 131, 700. grep over the corpus shows no other file contains the token."
+    },
+    {
+      "id": "q-l1-w2-negative-nonexistent-symbol",
+      "intent": "negative",
+      "workload": "W2",
+      "solo_probe": false,
+      "query": "def tokenize_bpe_merges",
+      "expected": {
+        "label": "not_relevant",
+        "answer_ids": []
+      },
+      "evidence": "grep -rn 'tokenize_bpe_merges' over all 100 corpus files returns zero hits. The corpus contains no tokenizer implementation (headroom tokenizer modules are not in the L1 prefix), so any hit is a false positive by construction."
+    },
+    {
+      "id": "q-l1-w2-nonascii-cafe",
+      "intent": "non_ascii",
+      "workload": "W2",
+      "solo_probe": false,
+      "query": "café",
+      "expected": {
+        "label": "relevant",
+        "answer_ids": ["file:headroom/benchmarks/adversarial_ccr_tests.py::test_unicode_normalization_attack"]
+      },
+      "evidence": "headroom/benchmarks/adversarial_ccr_tests.py:1472 '\"café\" can be encoded as:' and :1486 'composed = \"café\"  # é as single char' inside def test_unicode_normalization_attack (line 1468). This is the composed-form non-ASCII needle; the file also contains the decomposed form 'cafe\\u0301' at :1487, making this an honest non-ASCII retrieval test."
+    }
+  ]
+}
