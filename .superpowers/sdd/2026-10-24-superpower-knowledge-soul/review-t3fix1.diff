@@ -1,0 +1,682 @@
+f69a6d0 fix: loud link-collapse reporting and deleted-source retire path
+ docs/recovery/task-3-F1.md                 |  45 ++++++++
+ docs/recovery/task-3-F2.md                 |  54 ++++++++++
+ src/soul_knowledge/importer.py             |  47 ++++++++
+ src/soul_knowledge/read_model_validator.py |  50 ++++++++-
+ src/soul_knowledge/update_pipeline.py      |  64 +++++++++++
+ tests/test_read_model_validator.py         |  35 ++++++
+ tests/test_update_pipeline.py              | 168 +++++++++++++++++++++++++++++
+ 7 files changed, 461 insertions(+), 2 deletions(-)
+diff --git a/docs/recovery/task-3-F1.md b/docs/recovery/task-3-F1.md
+new file mode 100644
+index 0000000..85c2a10
+--- /dev/null
++++ b/docs/recovery/task-3-F1.md
+@@ -0,0 +1,45 @@
++# Task 3 finding F1 — silent parallel-link collapse passed the read-model validator
++
++## Evidence
++
++`ReadModelValidator.validate` (src/soul_knowledge/read_model_validator.py) only
++failed when the pinned NetworkX loader yielded *more* edges than `graph.json`
++declares (`loaded.number_of_edges() > len(links)`), never fewer. A generation
++carrying `supports` + `depends_on` on the same node pair kept both links in
++`graph.json` but loaded as one simple-graph edge: the collapse was silent, and
++a consumer assuming 1:1 pair→edge (Task 4 retrieval) would never learn of the
++divergence.
++
++## Root cause
++
++The simple-graph collapse is an accepted design decision (matrix row 39) but
++was invisible: no field on `ValidationReport` reported which node pairs carry
++parallel typed links.
++
++## Affected global criterion
++
++"Canonical output or a loud gate failure" — the canonical `graph.json` and the
++pinned load view diverged without any loud signal.
++
++## Smallest fix applied (ruling F1)
++
++The collapse is now loud, not fatal. `ValidationReport` gained
++`collapsed_links: tuple[CollapsedLink, ...]`; each `CollapsedLink` names the
++`(source, target)` pair and the sorted relation kinds that collapse to one
++edge. `validate` computes it from `graph.json`'s links grouped by ordered node
++pair; validation still passes (`ok` is unchanged), and the existing
++more-edges-than-declared check stays. Task 4 reads the links list using this
++field.
++
++## Regression probes
++
++- `tests/test_read_model_validator.py::test_parallel_link_collapse_is_reported_loudly`
++  (fresh generation reports `()`; a supports+depends_on pair is reported with
++  both relation kinds while `report.ok` stays true and the pinned loader really
++  collapses the pair to one edge)
++
++## Rollback note
++
++Remove `CollapsedLink` and the `collapsed_links` field plus the grouping block
++in `validate`; no stored data or artifact changes (the field is derived at
++validation time), so rollback is lossless.
+diff --git a/docs/recovery/task-3-F2.md b/docs/recovery/task-3-F2.md
+new file mode 100644
+index 0000000..5486933
+--- /dev/null
++++ b/docs/recovery/task-3-F2.md
+@@ -0,0 +1,54 @@
++# Task 3 finding F2 — deleted sources were never retired
++
++## Evidence
++
++`SeedImporter.import_directory` (src/soul_knowledge/importer.py) dropped removed
++files from its incremental manifest but emitted no retire; `SourceWatcher.poll`
++reported `REMOVED` yet the update pipeline (the `on_change` wiring) had no
++retire path. A deleted file's nodes lingered in the store and in every later
++projection, and the shrink guard (src/soul_knowledge/projection.py
++`_build_generation`) blocked any correcting rebuild.
++
++## Root cause
++
++No production path translated a watcher `REMOVED` change into `node.retire`
++domain events, and no scoped `allow_shrink` rebuild existed for that path.
++
++## Affected global criterion
++
++Spec §7 event/projection flow: the projection must reflect the live source set;
++deletions are knowledge-affecting mutations, and the append-only store must
++retain their history.
++
++## Smallest fix applied (controller ruling, binding)
++
++- `SeedImporter.retire_source(source_scope) -> tuple[str, ...]`: replays domain
++  events to find live nodes whose import scope (`payload["source_file"]`)
++  matches, then emits `node.retire` through `EventStore.commit` with
++  retire-scoped idempotency keys
++  (`retire:{scope}:{node_id}:{node_version}`), so a replayed removal is a
++  no-op and retired nodes stay in history as superseded revisions.
++- New `src/soul_knowledge/update_pipeline.py::update_from_changes`: the
++  watcher-driven update pipeline. `REMOVED` changes retire first; all batches
++  re-import incrementally; the rebuild runs with `allow_shrink=True` exactly
++  when the batch carried a removal — scoped to the retire pipeline, never a
++  projector-wide setting. A plain `rebuild()` still trips the shrink guard.
++
++## Regression probes
++
++- `tests/test_update_pipeline.py::test_removed_source_is_retired_and_leaves_the_projection`
++  (delete → poll → nodes superseded in the store with version bumped, retire
++  events in the replay, the next projection no longer contains them, a second
++  identical poll is a full no-op: no changes, no new events, same graph)
++- `tests/test_update_pipeline.py::test_retire_batch_replay_is_idempotent`
++  (replaying the same change batch retires nothing and moves no watermark)
++- `tests/test_update_pipeline.py::test_shrink_guard_still_blocks_an_unscoped_shrink`
++  (a plain rebuild after an out-of-pipeline retire still raises
++  `ShrinkGuardError`; the scoped pipeline rebuild succeeds)
++
++## Rollback note
++
++Remove `update_pipeline.py` and `SeedImporter.retire_source`; already-committed
++`node.retire` events are append-only history and remain valid (the projection
++replayer has handled `NODE_RETIRE` since Task 3), so rollback only loses the
++automated retire trigger, never data.
+diff --git a/src/soul_knowledge/importer.py b/src/soul_knowledge/importer.py
+index 4e2ab09..55a905e 100644
+--- a/src/soul_knowledge/importer.py
++++ b/src/soul_knowledge/importer.py
+@@ -25,20 +25,21 @@ manifest written for another root fails closed.
+ from __future__ import annotations
+ 
+ import hashlib
+ import json
+ import os
+ from pathlib import Path
+ 
+ from pydantic import BaseModel, ConfigDict
+ 
+ from soul_knowledge.domain import Event, EventKind, Node, NodeKind, PrimaryDomain, Relation, RelationKind
++from soul_knowledge.events import Invocation
+ from soul_knowledge.fragment_generator import FRAGMENT_GENERATOR_VERSION
+ from soul_knowledge.graphify_adapter import GraphifyAdapter
+ from soul_knowledge.source_registry import ParserVersions, SourceKind, SourceRegistry
+ from soul_knowledge.store import EventStore
+ 
+ __all__ = [
+     "DEFAULT_PARSER_VERSIONS",
+     "KNOWLEDGE_ROOT_ID",
+     "ImportManifestError",
+     "ImportReceipt",
+@@ -329,20 +330,66 @@ class SeedImporter:
+         }
+         self._state_dir.mkdir(parents=True, exist_ok=True)
+         tmp = self._state_dir / f"import_manifest.json.tmp-{os.getpid()}"
+         with open(tmp, "w", encoding="utf-8") as handle:
+             handle.write(json.dumps(manifest, sort_keys=True, indent=2) + "\n")
+             handle.flush()
+             os.fsync(handle.fileno())
+         os.replace(tmp, manifest_path)
+         return receipts
+ 
++    # -------------------------------------------------------------- retire
++
++    def retire_source(self, source_scope: str) -> tuple[str, ...]:
++        """Retire every live node imported from *source_scope* (fix F2).
++
++        A source the watcher reports as ``REMOVED`` must not leave its nodes
++        in the store or the projection: each live node whose import scope
++        (``payload["source_file"]``) matches gets a ``node.retire`` domain
++        event through :meth:`EventStore.commit` with a retire-scoped
++        idempotency key, so a replayed removal is a no-op and the retired
++        nodes stay in the append-only history as superseded revisions.
++        Returns the node ids this call newly retired.
++        """
++        live: dict[str, Node] = {}
++        for event in self._store.replay_domain():
++            if event.kind is EventKind.NODE_UPSERT and event.node is not None:
++                live[event.node_id] = event.node
++            elif event.kind is EventKind.NODE_RETIRE:
++                live.pop(event.node_id, None)
++        retired: list[str] = []
++        for node_id in sorted(live):
++            node = live[node_id]
++            if node.payload.get("source_file") != source_scope:
++                continue
++            version = self._store.node_version(node_id)
++            request_hash = hashlib.sha256(f"retire-source\0{source_scope}\0{node_id}\0{version}".encode()).hexdigest()
++            receipt = self._store.commit(
++                Event(
++                    kind=EventKind.NODE_RETIRE,
++                    node_id=node_id,
++                    domain=node.domain,
++                    node=node,
++                    source_version_id=node.source_version_id,
++                    actor=self._actor,
++                ),
++                invocation=Invocation.create(
++                    "knowledge.retire_source",
++                    request_hash=request_hash,
++                    actor=self._actor,
++                    idempotency_key=f"retire:{source_scope}:{node_id}:{version}",
++                ),
++            )
++            if not receipt.idempotent_replay:
++                retired.append(node_id)
++        return tuple(retired)
++
+     # -------------------------------------------------------------- plumbing
+ 
+     def _upsert(self, node: Node, source_version_id: str, *, idempotency_key: str):
+         return self._store.append_domain(
+             Event(
+                 kind=EventKind.NODE_UPSERT,
+                 node_id=node.node_id,
+                 domain=node.domain,
+                 node=node,
+                 source_version_id=source_version_id,
+diff --git a/src/soul_knowledge/read_model_validator.py b/src/soul_knowledge/read_model_validator.py
+index d7cf8e6..5e545a4 100644
+--- a/src/soul_knowledge/read_model_validator.py
++++ b/src/soul_knowledge/read_model_validator.py
+@@ -21,21 +21,27 @@ import re
+ from collections.abc import Mapping
+ from pathlib import Path, PurePosixPath
+ from typing import Any
+ 
+ from graphify.validate import VALID_CONFIDENCES, VALID_FILE_TYPES, validate_extraction
+ from pydantic import BaseModel, ConfigDict, Field
+ 
+ from soul_knowledge.domain import canonical_json
+ from soul_knowledge.graphify_adapter import ACCEPTED_SCHEMA_VERSIONS, GraphifyAdapter
+ 
+-__all__ = ["HASHED_ARTIFACTS", "REQUIRED_MANIFEST_KEYS", "ReadModelValidator", "ValidationReport"]
++__all__ = [
++    "HASHED_ARTIFACTS",
++    "REQUIRED_MANIFEST_KEYS",
++    "CollapsedLink",
++    "ReadModelValidator",
++    "ValidationReport",
++]
+ 
+ HASHED_ARTIFACTS = ("graph.json", "GRAPH_REPORT.md", "analysis.json", "labels.json", "signatures.json", "graph.html")
+ 
+ REQUIRED_MANIFEST_KEYS = frozenset(
+     {
+         "manifest_version",
+         "projection_version",
+         "content_hash",
+         "source_knowledge_high_watermark",
+         "schema_version",
+@@ -59,29 +65,47 @@ _DRIVE_RE = re.compile(r"(?<![\w@:+/.-])[A-Za-z]:[\\/]")
+ _SECRET_RES = (
+     re.compile(r"sk-[A-Za-z0-9_\-]{16,}"),
+     re.compile(r"AKIA[0-9A-Z]{16}"),
+     re.compile(r"ghp_[A-Za-z0-9]{20,}"),
+     re.compile(r"xox[bap]-[A-Za-z0-9\-]{10,}"),
+     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+     re.compile(r"(?i)(?:api[_-]?key|secret|password)\s*[:=]\s*[\"']?[A-Za-z0-9_\-]{16,}"),
+ )
+ 
+ 
++class CollapsedLink(BaseModel):
++    """One node pair whose parallel typed links collapse to a single edge.
++
++    ``graph.json`` preserves distinct typed relations on the same node pair
++    (the explicit simple-graph decision, matrix row 39), but a NetworkX
++    simple-graph load keeps only one edge per pair. The collapse is loud:
++    every affected pair is named here with its relation kinds so consumers
++    (Task 4 retrieval) read the links list instead of assuming 1:1 pair→edge.
++    """
++
++    model_config = ConfigDict(frozen=True)
++
++    source: str
++    target: str
++    relations: tuple[str, ...]
++
++
+ class ValidationReport(BaseModel):
+     """The fail-closed verdict for one generation directory."""
+ 
+     model_config = ConfigDict(frozen=True)
+ 
+     ok: bool
+     errors: tuple[str, ...] = Field(default_factory=tuple)
+     node_count: int = 0
+     edge_count: int = 0
++    collapsed_links: tuple[CollapsedLink, ...] = Field(default_factory=tuple)
+ 
+ 
+ class ReadModelValidator:
+     """Validates a published generation directory against its manifest."""
+ 
+     def __init__(
+         self,
+         *,
+         accepted_schema_versions: frozenset[int] = ACCEPTED_SCHEMA_VERSIONS,
+         extra_forbidden_roots: tuple[str, ...] = (),
+@@ -129,20 +153,21 @@ class ReadModelValidator:
+                 errors.append(f"missing artifact {name}")
+                 continue
+             import hashlib
+ 
+             actual = hashlib.sha256(path.read_bytes()).hexdigest()
+             if artifacts.get(name) != actual:
+                 errors.append(f"hash mismatch for artifact {name}")
+ 
+         # ------------------------------------------------------- graph schema
+         node_count, edge_count = 0, 0
++        collapsed: list[CollapsedLink] = []
+         graph_path = generation_dir / "graph.json"
+         graph: dict[str, Any] | None = None
+         if graph_path.is_file():
+             try:
+                 parsed = json.loads(graph_path.read_text(encoding="utf-8"))
+             except json.JSONDecodeError as error:
+                 errors.append(f"graph.json is not valid JSON: {error}")
+             else:
+                 if not isinstance(parsed, dict):
+                     errors.append("graph.json must be a JSON object")
+@@ -190,20 +215,35 @@ class ReadModelValidator:
+                     if isinstance(value, str) and PurePosixPath(value).is_absolute():
+                         errors.append(f"link {index} {endpoint} is an absolute path")
+             for node in nodes:
+                 if isinstance(node, dict):
+                     source_file = node.get("source_file")
+                     if isinstance(source_file, str) and (
+                         PurePosixPath(source_file).is_absolute() or _DRIVE_RE.search(source_file)
+                     ):
+                         errors.append(f"node {node.get('id')!r} has an absolute source_file {source_file!r}")
+ 
++            # Loud collapse report: every node pair carrying parallel typed
++            # links collapses to one edge in the simple-graph load (row 39).
++            # The collapse is reported, never silently dropped, and never a
++            # gate failure — consumers read the links list (finding F1).
++            links_by_pair: dict[tuple[str, str], list[str]] = {}
++            for link in links:
++                if not isinstance(link, dict):
++                    continue
++                source, target = link.get("source"), link.get("target")
++                if isinstance(source, str) and isinstance(target, str):
++                    links_by_pair.setdefault((source, target), []).append(str(link.get("relation")))
++            for (source, target), relations in sorted(links_by_pair.items()):
++                if len(relations) > 1:
++                    collapsed.append(CollapsedLink(source=source, target=target, relations=tuple(sorted(relations))))
++
+             # Load through the pinned loader: direction and confidence backfill
+             # must survive the round trip (matrix row 34).
+             try:
+                 loaded = self._adapter.load_graph(graph_path)
+             except Exception as error:  # noqa: BLE001 - any loader failure fails closed
+                 errors.append(f"the pinned Graphify loader rejects graph.json: {error}")
+             else:
+                 if not loaded.is_directed():
+                     errors.append("the pinned loader did not restore a directed graph")
+                 if loaded.number_of_nodes() != len(nodes):
+@@ -222,21 +262,27 @@ class ReadModelValidator:
+                     errors.append(f"artifact {name} leaks the absolute checkout path {root!r}")
+             match = _ABS_PATH_RE.search(text)
+             if match is not None:
+                 errors.append(f"artifact {name} contains an absolute path {match.group(0)!r}")
+             for pattern in _SECRET_RES:
+                 secret = pattern.search(text)
+                 if secret is not None:
+                     errors.append(f"artifact {name} contains a secret-shaped string {secret.group(0)[:8]}…")
+                     break
+ 
+-        return ValidationReport(ok=not errors, errors=tuple(errors), node_count=node_count, edge_count=edge_count)
++        return ValidationReport(
++            ok=not errors,
++            errors=tuple(errors),
++            node_count=node_count,
++            edge_count=edge_count,
++            collapsed_links=tuple(collapsed),
++        )
+ 
+     def _junk_node_reasons(self, node: Mapping[str, Any]) -> list[str]:
+         """The product junk-node classifier (matrix row 21)."""
+         reasons: list[str] = []
+         node_id = node.get("id")
+         if not isinstance(node_id, str) or not node_id:
+             reasons.append("junk node with a missing or non-string id")
+         elif "/" in node_id or "\\" in node_id or ".." in node_id or not _ID_RE.fullmatch(node_id):
+             reasons.append(f"junk node {node_id!r}: id is path-shaped or outside the semantic id charset")
+         label = node.get("label")
+diff --git a/src/soul_knowledge/update_pipeline.py b/src/soul_knowledge/update_pipeline.py
+new file mode 100644
+index 0000000..16cac02
+--- /dev/null
++++ b/src/soul_knowledge/update_pipeline.py
+@@ -0,0 +1,64 @@
++"""The deterministic watcher-driven update pipeline.
++
++Task 3 fix round 1 (finding F2): the watcher's ``on_change`` callback runs
++this pipeline for each poll batch. ``ADDED`` and ``CHANGED`` sources are
++re-imported incrementally; a ``REMOVED`` source is *retired* — every node
++imported from it gets an idempotency-keyed ``node.retire`` domain event — and
++the rebuild runs with ``allow_shrink=True`` scoped to this pipeline, so the
++shrink guard keeps blocking every unscoped shrink. Every step is idempotent:
++a replayed change batch appends nothing and re-derives the same generation.
++"""
++
++from __future__ import annotations
++
++from collections.abc import Sequence
++from pathlib import Path
++
++from pydantic import BaseModel, ConfigDict
++
++from soul_knowledge.domain import PrimaryDomain
++from soul_knowledge.importer import SeedImporter
++from soul_knowledge.projection import GraphProjector, ProjectionReceipt
++from soul_knowledge.source_watcher import ChangeKind, SourceChange
++
++__all__ = ["UpdateReceipt", "update_from_changes"]
++
++
++class UpdateReceipt(BaseModel):
++    """The outcome of applying one watcher change batch."""
++
++    model_config = ConfigDict(frozen=True)
++
++    retired_node_ids: tuple[str, ...] = ()
++    imported_files: int = 0
++    projection: ProjectionReceipt | None = None
++
++
++def update_from_changes(
++    changes: Sequence[SourceChange],
++    *,
++    importer: SeedImporter,
++    projector: GraphProjector,
++    root: str | Path,
++    domain: PrimaryDomain,
++) -> UpdateReceipt:
++    """Run the deterministic update pipeline for one watcher poll batch.
++
++    Retire first, then re-import, then rebuild. The rebuild's
++    ``allow_shrink`` is ``True`` exactly when the batch carried a removal —
++    the scope of the retire pipeline — and never a projector-wide setting.
++    """
++    if not changes:
++        return UpdateReceipt()
++    retired: list[str] = []
++    for change in changes:
++        if change.kind is ChangeKind.REMOVED:
++            retired.extend(importer.retire_source(change.path))
++    receipts = importer.import_directory(Path(root), domain=domain)
++    shrink = any(change.kind is ChangeKind.REMOVED for change in changes)
++    projection = projector.rebuild(allow_shrink=True if shrink else None)
++    return UpdateReceipt(
++        retired_node_ids=tuple(retired),
++        imported_files=len(receipts),
++        projection=projection,
++    )
+diff --git a/tests/test_read_model_validator.py b/tests/test_read_model_validator.py
+index ac1c221..08f6d90 100644
+--- a/tests/test_read_model_validator.py
++++ b/tests/test_read_model_validator.py
+@@ -225,17 +225,52 @@ def test_multigraph_probe_and_parallel_edges(tmp_path: Path) -> None:
+         ),
+         idempotency_key="extra:depends",
+     )
+     receipt = GraphProjector(store, output_root=tmp_path / "out").rebuild()
+     graph = json.loads((Path(receipt.generation_dir) / "graph.json").read_text(encoding="utf-8"))
+     assert graph["multigraph"] is False
+     pair = sorted(link["relation"] for link in graph["links"] if link["source"] == alpha and link["target"] == beta)
+     assert pair == ["depends_on", "supports"]
+ 
+ 
++def test_parallel_link_collapse_is_reported_loudly(tmp_path: Path) -> None:
++    """Fix round 1 (F1): the simple-graph collapse of parallel typed links is
++    loud — the report names every collapsed pair and its relation kinds while
++    validation still passes (the simple-graph decision itself stands)."""
++    store, generation, manifest = _generation(tmp_path)
++    report = ReadModelValidator().validate(generation, manifest)
++    assert report.ok
++    assert report.collapsed_links == ()
++
++    alpha = file_scoped_id("alpha.md")
++    beta = file_scoped_id("beta.md")
++    for kind, key in ((RelationKind.SUPPORTS, "extra:supports"), (RelationKind.DEPENDS_ON, "extra:depends")):
++        store.append_domain(
++            Event(
++                kind=EventKind.RELATION_ADD,
++                node_id=alpha,
++                domain=PrimaryDomain.P1,
++                relation=Relation(kind=kind, source_node_id=alpha, target_node_id=beta),
++            ),
++            idempotency_key=key,
++        )
++    receipt = GraphProjector(store, output_root=tmp_path / "out").rebuild()
++    generation = Path(receipt.generation_dir)
++    manifest = json.loads((generation / "manifest.json").read_text(encoding="utf-8"))
++    graph = json.loads((generation / "graph.json").read_text(encoding="utf-8"))
++
++    report = ReadModelValidator().validate(generation, manifest)
++    assert report.ok, report.errors  # the collapse is a loud warning, not a gate failure
++    collapsed = {(entry.source, entry.target): entry.relations for entry in report.collapsed_links}
++    assert collapsed[(alpha, beta)] == ("depends_on", "supports")
++    # The pinned loader really does collapse the pair to a single edge.
++    loaded = GraphifyAdapter().load_graph(generation / "graph.json")
++    assert loaded.number_of_edges() == len(graph["links"]) - 1
++
++
+ def test_validation_report_is_serializable(tmp_path: Path) -> None:
+     _, generation, manifest = _generation(tmp_path)
+     report = ReadModelValidator().validate(generation, manifest)
+     assert isinstance(report, ValidationReport)
+     json.dumps(report.model_dump(mode="json"))
+     with pytest.raises(Exception):  # noqa: B017 - generation dir must exist
+         ReadModelValidator().validate(tmp_path / "nowhere", manifest)
+diff --git a/tests/test_update_pipeline.py b/tests/test_update_pipeline.py
+new file mode 100644
+index 0000000..5ead8ca
+--- /dev/null
++++ b/tests/test_update_pipeline.py
+@@ -0,0 +1,168 @@
++"""Regression probes for the deleted-source retire path (Task 3 fix round 1, finding F2).
++
++A ``REMOVED`` watcher change must retire every node imported from the
++deleted source through ``node.retire`` domain events (idempotency-keyed, so a
++replayed batch is a no-op), then rebuild with ``allow_shrink=True`` scoped to
++the retire pipeline. Retired nodes disappear from the next projection and
++stay in the append-only store history as superseded revisions.
++"""
++
++from __future__ import annotations
++
++import json
++from pathlib import Path
++
++import pytest
++
++from soul_knowledge.domain import EventKind, LifecycleStatus, PrimaryDomain
++from soul_knowledge.fragment_generator import file_scoped_id
++from soul_knowledge.importer import SeedImporter
++from soul_knowledge.projection import GraphProjector, ShrinkGuardError
++from soul_knowledge.source_watcher import ChangeKind, SourceChange, SourceWatcher
++from soul_knowledge.store import EventStore
++from soul_knowledge.update_pipeline import UpdateReceipt, update_from_changes
++
++ALPHA = (
++    b"# Alpha Lessons\n"
++    b"\n"
++    b"## First Lesson\n"
++    b"\n"
++    b"Always roll the database back before retrying.\n"
++    b"\n"
++    b"## Second Lesson\n"
++    b"\n"
++    b"See [[beta]] for the counterexample.\n"
++)
++BETA = b"# Beta\n\n## Counterexample\n\nA rollback that was itself rolled back.\n"
++
++
++def _populated(tmp_path: Path) -> tuple[EventStore, SeedImporter, GraphProjector]:
++    store = EventStore(tmp_path / "soul.sqlite3")
++    importer = SeedImporter(store, state_dir=tmp_path / "import-state")
++    corpus = tmp_path / "corpus"
++    corpus.mkdir()
++    (corpus / "alpha.md").write_bytes(ALPHA)
++    (corpus / "beta.md").write_bytes(BETA)
++    importer.import_directory(corpus, domain=PrimaryDomain.P1)
++    projector = GraphProjector(store, output_root=tmp_path / "out")
++    projector.rebuild()
++    return store, importer, projector
++
++
++def _graph_ids(tmp_path: Path) -> set[str]:
++    pointer = (tmp_path / "out" / "CURRENT").read_text(encoding="utf-8").strip()
++    graph = json.loads((tmp_path / "out" / "generations" / pointer / "graph.json").read_text(encoding="utf-8"))
++    return {str(node["id"]) for node in graph["nodes"]}
++
++
++def _watched(
++    tmp_path: Path,
++    store: EventStore,
++    importer: SeedImporter,
++    projector: GraphProjector,
++) -> tuple[SourceWatcher, list[UpdateReceipt]]:
++    receipts: list[UpdateReceipt] = []
++
++    def _update(changes: list[SourceChange]) -> None:
++        receipts.append(
++            update_from_changes(
++                changes,
++                importer=importer,
++                projector=projector,
++                root=tmp_path / "corpus",
++                domain=PrimaryDomain.P1,
++            )
++        )
++
++    watcher = SourceWatcher(tmp_path / "corpus", state_path=tmp_path / "watch-state.json", on_change=_update)
++    watcher.poll()  # baseline snapshot; import is unchanged so this only re-derives
++    receipts.clear()
++    return watcher, receipts
++
++
++def test_removed_source_is_retired_and_leaves_the_projection(tmp_path: Path) -> None:
++    store, importer, projector = _populated(tmp_path)
++    alpha_root = file_scoped_id("alpha.md")
++    alpha_lesson = f"{alpha_root}_first_lesson"
++    before_ids = _graph_ids(tmp_path)
++    assert {alpha_root, alpha_lesson, file_scoped_id("beta.md")} <= before_ids
++    alpha_version = store.node_version(alpha_root)
++
++    watcher, receipts = _watched(tmp_path, store, importer, projector)
++    (tmp_path / "corpus" / "alpha.md").unlink()
++    changes = watcher.poll()
++
++    assert [change.kind for change in changes] == [ChangeKind.REMOVED]
++    assert changes[0].path == "alpha.md"
++    assert receipts and set(receipts[-1].retired_node_ids) >= {alpha_root, alpha_lesson}
++
++    # The store retains the retired node as a superseded revision (append-only).
++    retired = store.current_node(alpha_root)
++    assert retired is not None
++    assert retired.lifecycle_status is LifecycleStatus.SUPERSEDED
++    assert store.node_version(alpha_root) == alpha_version + 1
++    assert any(event.kind is EventKind.NODE_RETIRE and event.node_id == alpha_root for event in store.replay_domain())
++
++    # The next projection no longer contains the retired nodes.
++    after_ids = _graph_ids(tmp_path)
++    assert alpha_root not in after_ids
++    assert alpha_lesson not in after_ids
++    assert file_scoped_id("beta.md") in after_ids
++    assert len(after_ids) < len(before_ids)
++    manifest = projector.active_manifest()
++    assert manifest is not None
++    assert manifest["node_count"] == len(after_ids)
++
++    # A second identical poll is a no-op: no changes, no new events, same graph.
++    watermark = store.knowledge_high_watermark()
++    event_count = store.event_count()
++    assert watcher.poll() == []
++    assert store.knowledge_high_watermark() == watermark
++    assert store.event_count() == event_count
++    assert _graph_ids(tmp_path) == after_ids
++
++
++def test_retire_batch_replay_is_idempotent(tmp_path: Path) -> None:
++    store, importer, projector = _populated(tmp_path)
++    watcher, _ = _watched(tmp_path, store, importer, projector)
++    (tmp_path / "corpus" / "alpha.md").unlink()
++    changes = watcher.poll()
++
++    watermark = store.knowledge_high_watermark()
++    domain_events = store.domain_event_count()
++    replayed = update_from_changes(
++        changes,
++        importer=importer,
++        projector=projector,
++        root=tmp_path / "corpus",
++        domain=PrimaryDomain.P1,
++    )
++    assert replayed.retired_node_ids == ()
++    assert store.knowledge_high_watermark() == watermark
++    assert store.domain_event_count() == domain_events
++    assert file_scoped_id("alpha.md") not in _graph_ids(tmp_path)
++
++
++def test_shrink_guard_still_blocks_an_unscoped_shrink(tmp_path: Path) -> None:
++    """The retire pipeline's allow_shrink is scoped: a plain rebuild still refuses to shrink."""
++    store, importer, projector = _populated(tmp_path)
++    watcher, _ = _watched(tmp_path, store, importer, projector)
++    (tmp_path / "corpus" / "alpha.md").unlink()
++    changes = watcher.poll()
++    assert [change.kind for change in changes] == [ChangeKind.REMOVED]
++
++    # Retire one more live node without the pipeline, then a plain rebuild must trip the guard.
++    retired = importer.retire_source("beta.md")
++    assert retired
++    with pytest.raises(ShrinkGuardError):
++        projector.rebuild()
++    # The scoped pipeline rebuild succeeds and serves the shrunk graph.
++    receipt = update_from_changes(
++        changes,
++        importer=importer,
++        projector=projector,
++        root=tmp_path / "corpus",
++        domain=PrimaryDomain.P1,
++    )
++    assert receipt.projection is not None
++    assert receipt.projection.activated is True

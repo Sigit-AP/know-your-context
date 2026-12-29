@@ -1,0 +1,118 @@
+{
+  "bench_component": {
+    "relative_percent_vs": {
+      "codegraph": 257.1429,
+      "graphify": 257.1429
+    },
+    "source": "/root/know-your-context/bench/competitive/results/ledger-20261101T174703Z.json",
+    "status": "loaded",
+    "weights": {
+      "bench": 0.4,
+      "capability": 0.6
+    }
+  },
+  "capability_scores": {
+    "per_category_percent": {
+      "concurrency": {
+        "codegraph": 32.8125,
+        "graphify": 0.0,
+        "ours": 100.0,
+        "weight": 32.0
+      },
+      "contracts/governance": {
+        "codegraph": 3.5714,
+        "graphify": 8.9286,
+        "ours": 100.0,
+        "weight": 28.0
+      },
+      "determinism": {
+        "codegraph": 22.0,
+        "graphify": 24.0,
+        "ours": 100.0,
+        "weight": 25.0
+      },
+      "extensibility": {
+        "codegraph": 52.9412,
+        "graphify": 61.7647,
+        "ours": 100.0,
+        "weight": 17.0
+      },
+      "integrity": {
+        "codegraph": 7.6087,
+        "graphify": 9.7826,
+        "ours": 100.0,
+        "weight": 46.0
+      },
+      "observability": {
+        "codegraph": 22.5,
+        "graphify": 12.5,
+        "ours": 100.0,
+        "weight": 20.0
+      },
+      "operability": {
+        "codegraph": 32.6923,
+        "graphify": 21.1538,
+        "ours": 100.0,
+        "weight": 26.0
+      },
+      "recovery": {
+        "codegraph": 15.2174,
+        "graphify": 6.5217,
+        "ours": 100.0,
+        "weight": 23.0
+      },
+      "security": {
+        "codegraph": 11.6667,
+        "graphify": 20.0,
+        "ours": 100.0,
+        "weight": 30.0
+      },
+      "testing rigor": {
+        "codegraph": 22.0,
+        "graphify": 28.0,
+        "ours": 100.0,
+        "weight": 25.0
+      }
+    },
+    "percent": {
+      "codegraph": 20.2206,
+      "graphify": 16.9118,
+      "ours": 100.0
+    },
+    "points": {
+      "codegraph": 55.0,
+      "graphify": 46.0,
+      "ours": 272.0
+    },
+    "relative_percent_vs": {
+      "codegraph": 494.5452,
+      "graphify": 591.3031
+    },
+    "total_weight": 272
+  },
+  "final": {
+    "composite": 428.6116,
+    "final_vs": {
+      "codegraph": 399.5843,
+      "graphify": 457.639
+    }
+  },
+  "formula": {
+    "bench_absent_rule": "If no competitive bench ledger is found, bench_weight renormalizes to 0 and final == capability component; the ledger records bench_component.status=absent (never silently assumed).",
+    "capability": "percent(subject) = 100 * points(subject) / total_weight; points(ours) = sum(weight of passing capabilities); points(opponent) = sum(weight * status_points[status])",
+    "composite": "final_vs(opponent) = 0.6 * capability_relative_vs(opponent) + 0.4 * bench_relative_vs(opponent); composite = mean(final_vs(codegraph), final_vs(graphify))",
+    "relative": "relative_percent_vs(opponent) = 100 * percent(ours) / percent(opponent)"
+  },
+  "generated_at": "20261101T180010Z",
+  "proofs": {
+    "failed": [],
+    "missing": [],
+    "proof_executed": 220,
+    "proof_passed": 220,
+    "proof_total": 220,
+    "pytest_exit_code": 0,
+    "pytest_tail": "386 passed in 209.66s (0:03:29)"
+  },
+  "suite": "capability-scorecard",
+  "version": "1.1.0"
+}

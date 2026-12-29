@@ -1,0 +1,3352 @@
+3522479 feat: project versioned knowledge into graphify
+ docs/research/graphify-feature-matrix.md   |  73 ++--
+ src/soul_knowledge/fragment_generator.py   | 213 ++++++++++
+ src/soul_knowledge/graphify_adapter.py     | 341 +++++++++++++++
+ src/soul_knowledge/importer.py             | 365 +++++++++++++++++
+ src/soul_knowledge/projection.py           | 638 +++++++++++++++++++++++++++++
+ src/soul_knowledge/read_model_validator.py | 252 ++++++++++++
+ src/soul_knowledge/source_watcher.py       | 120 ++++++
+ tests/test_fragment_generator.py           | 149 +++++++
+ tests/test_importer.py                     | 182 ++++++++
+ tests/test_projection.py                   | 636 ++++++++++++++++++++++++++++
+ tests/test_read_model_validator.py         | 241 +++++++++++
+ 11 files changed, 3175 insertions(+), 35 deletions(-)
+diff --git a/docs/research/graphify-feature-matrix.md b/docs/research/graphify-feature-matrix.md
+index 9fedda5..c7b52ac 100644
+--- a/docs/research/graphify-feature-matrix.md
++++ b/docs/research/graphify-feature-matrix.md
+@@ -12,20 +12,21 @@ spec: `docs/superpowers/specs/2026-10-24-superpower-knowledge-soul-design.md` se
+ 
+ | Item | Value |
+ |---|---|
+ | Applicable-feature inventory | **40** features (research artifact §3, rows 1–40) |
+ | Applicable-feature denominator | **40** |
+ | Fully covered after the mandatory adapters | **37** (92.5%) |
+ | Partial rows carrying a residual owner | **3** (rows 22, 23, 38) |
+ | Coverage formula | `verified_adopted_applicable_features / 40` |
+ | Coverage ceiling before any implementation | 37/40 = **92.5%** |
+ | Verified adopted coverage at Task 1 | **0/40 = 0%** — no adapter exists yet |
++| Verified adopted coverage at Task 3 | **34/40 = 85%** — rows 1–22, 24, 26–35 and 39 pass their named contract tests (Task 3). Row 23's named test passes, but its residual (whole-set durability / power-loss recovery, owner Task 9) stays open, so the row is not counted |
+ | Release gate (spec acceptance criterion 9) | ≥ 90% (≥ 36/40) with exclusions and calculation shown |
+ 
+ Rules that bound every later coverage claim:
+ 
+ 1. A row counts as adopted **only** after its adapter exists and its named contract test passes with fresh output. A passing contract test for one row never covers another row.
+ 2. Adoption coverage may **not** be claimed above the verified contract-test total: the claim is `rows with a passing named contract test / 40`, never a prose estimate (see plan Task 10 and spec section 2).
+ 3. Research depth is separate from adoption coverage. Research depth is **100%** under the eight-area rubric in `docs/research/depth-rubric.md` — `(8 full areas + 0.5 × 0 partial)/8 = 100%` — and states explicitly that it does not mean every source line was read. Depth is an input to the inventory, not evidence of adoption.
+ 4. If Graphify is upgraded, or a mandatory adapter is dropped, the inventory and denominator must be re-derived before any new coverage claim.
+ 
+ ## 2. Mandatory adapter list (not optional polish)
+@@ -45,78 +46,80 @@ Rows marked **Adapter** cannot be satisfied by configuration. These seven produc
+ Rows 1–21 and 24–40 below are all assigned to exactly one owning task in {Task 3, Task 4, Task 8, Task 9}; the residual gaps of the three partial rows name a residual owner in addition to the row owner.
+ 
+ ## 3. Row-by-row inventory, ownership and contract-test naming
+ 
+ Verdict legend: **Direct** = usable as-is with configuration; **Adapter** = mandatory product-side adapter; **Partial** = usable but a residual gap stays with an owner. `Covered?` is `no` for every row at Task 1: the cell states what will be verified, and turns to `yes` only when the named contract test passes.
+ 
+ ### 3.1 Incremental extraction, watch and cache
+ 
+ | # | Feature | Verdict | Adaptation for SOUL | Owner | Named contract test | Covered? |
+ |---|---|---|---|---|---|---|
+-| 1 | Code AST extraction, deterministic, no LLM | Direct | Markdown/document scope only; language grammars beyond markdown are excluded (§4). Grammar set pinned and asserted importable | Task 3 | `tests/test_fragment_generator.py::test_pinned_grammar_set_imports` | no |
+-| 2 | Markdown/document structural extraction | Direct | Baseline file/document layer for imported sources; concept facts come from A1 | Task 3 | `tests/test_fragment_generator.py::test_markdown_structure_nodes` | no |
+-| 3 | Model-backed semantic extraction | **Adapter** | Replaced by A1 (deterministic fragment generator), routed through Graphify validate + sanitize; no model backend importable or reachable | Task 3 | `tests/test_fragment_generator.py::test_schema_parity_without_model_import` | no |
+-| 4 | Content-hash extraction cache | Direct | Cache keyed on content hash + relative path salt; one process per root, never shared across generations | Task 3 | `tests/test_projection.py::test_cache_keyed_on_content_hash_not_stat` | no |
+-| 5 | AST cache version/schema/grammar namespacing | Direct | Cache namespace pinned to the generator build; a bump is a logged full re-derivation | Task 3 | `tests/test_projection.py::test_cache_namespace_pins_generator_version` | no |
+-| 6 | Semantic prompt/mode cache namespaces | Direct | Stable synthetic prompt fingerprint so every deterministic fragment is attributable | Task 3 | `tests/test_projection.py::test_fragment_fingerprint_is_stable` | no |
+-| 7 | Partial/truncated extraction invalidation | Direct | Generator stamps `partial` on truncation; a truncated source is never served from cache | Task 3 | `tests/test_projection.py::test_truncated_source_is_not_served_from_cache` | no |
+-| 8 | Cache portability across checkouts/hosts | Direct | `root` = corpus root, `cache_root` = product output; cache moved between absolute paths still hits | Task 3 | `tests/test_projection.py::test_cache_is_portable_across_roots` | no |
+-| 9 | Semantic cache liveness prune | Direct | Prune per generation; entry count bounded by live documents × fingerprints | Task 3 | `tests/test_projection.py::test_cache_prune_bounded_by_live_documents` | no |
+-| 10 | Manifest-driven incremental detection | Direct | Manifest anchored to the corpus root and asserted before incremental eviction is trusted | Task 3 | `tests/test_importer.py::test_manifest_anchored_incremental_import` | no |
+-| 11 | Watch: code changes rebuild immediately | Direct | Kept as the rebuild trigger for structured sources, with the OS integration probe | Task 3 | `tests/test_projection.py::test_source_change_triggers_rebuild` | no |
+-| 12 | Watch: document changes only flag `needs_update` | **Adapter** | A2: product driver runs the deterministic pipeline on a docs-only batch | Task 3 | `tests/test_projection.py::test_doc_change_triggers_deterministic_update` | no |
+-| 13 | Per-repo rebuild lock + pending-change queue | Direct | Single serialized writer process; readers never publish; queued work is drained | Task 3 | `tests/test_projection.py::test_single_writer_lock_and_pending_drain` | no |
+-| 14 | Graph-invariance contract | Direct | Rebuild invariant across checkout path, CRLF, edge endpoints; run with the pinned grammar set | Task 3 | `tests/test_projection.py::test_rebuild_invariant_across_roots_and_eols` | no |
+-| 15 | Extraction schema validation | Direct | Plus A4: product read-model validation of the published generation; build warnings become gate failures | Task 3 | `tests/test_read_model_validator.py::test_rejects_bad_endpoints_and_unknown_keys` | no |
+-| 16 | Untrusted semantic fragment sanitizer | Direct | Every generated fragment passes `validate_semantic_fragment` + `sanitize_semantic_fragment` | Task 3 | `tests/test_fragment_generator.py::test_sanitizer_bounds_ids_and_sizes` | no |
+-| 17 | Build canonicalization + validation | Direct | Legacy aliases folded, ids re-derived from source file; warnings are gate failures | Task 3 | `tests/test_projection.py::test_build_warning_fails_the_gate` | no |
+-| 18 | Per-tier replace on re-extraction | Direct | Explicit `ast_sources`/extracted provenance so a code re-extract cannot wipe the document layer | Task 3 | `tests/test_projection.py::test_explicit_provenance_prevents_cross_file_wipes` | no |
+-| 19 | Shrink guard / explicit-overwrite refusal | Direct | `dedup=False` on the guarded build so the shrink guard stays meaningful | Task 3 | `tests/test_projection.py::test_shrink_guard_blocks_silent_loss` | no |
+-| 20 | Entity/label deduplication | Direct | Off the default deterministic path; any dedup pass is audited and pinned | Task 3 | `tests/test_projection.py::test_dedup_disabled_on_guarded_build` | no |
+-| 21 | Orphan/stale-source sweep | Direct | Plus a product junk-node classifier as the last build step | Task 3 | `tests/test_read_model_validator.py::test_junk_node_classifier` | no |
++| 1 | Code AST extraction, deterministic, no LLM | Direct | Markdown/document scope only; language grammars beyond markdown are excluded (§4). Grammar set pinned and asserted importable | Task 3 | `tests/test_fragment_generator.py::test_pinned_grammar_set_imports` | yes |
++| 2 | Markdown/document structural extraction | Direct | Baseline file/document layer for imported sources; concept facts come from A1 | Task 3 | `tests/test_fragment_generator.py::test_markdown_structure_nodes` | yes |
++| 3 | Model-backed semantic extraction | **Adapter** | Replaced by A1 (deterministic fragment generator), routed through Graphify validate + sanitize; no model backend importable or reachable | Task 3 | `tests/test_fragment_generator.py::test_schema_parity_without_model_import` | yes |
++| 4 | Content-hash extraction cache | Direct | Cache keyed on content hash + relative path salt; one process per root, never shared across generations | Task 3 | `tests/test_projection.py::test_cache_keyed_on_content_hash_not_stat` | yes |
++| 5 | AST cache version/schema/grammar namespacing | Direct | Cache namespace pinned to the generator build; a bump is a logged full re-derivation | Task 3 | `tests/test_projection.py::test_cache_namespace_pins_generator_version` | yes |
++| 6 | Semantic prompt/mode cache namespaces | Direct | Stable synthetic prompt fingerprint so every deterministic fragment is attributable | Task 3 | `tests/test_projection.py::test_fragment_fingerprint_is_stable` | yes |
++| 7 | Partial/truncated extraction invalidation | Direct | Generator stamps `partial` on truncation; a truncated source is never served from cache | Task 3 | `tests/test_projection.py::test_truncated_source_is_not_served_from_cache` | yes |
++| 8 | Cache portability across checkouts/hosts | Direct | `root` = corpus root, `cache_root` = product output; cache moved between absolute paths still hits | Task 3 | `tests/test_projection.py::test_cache_is_portable_across_roots` | yes |
++| 9 | Semantic cache liveness prune | Direct | Prune per generation; entry count bounded by live documents × fingerprints | Task 3 | `tests/test_projection.py::test_cache_prune_bounded_by_live_documents` | yes |
++| 10 | Manifest-driven incremental detection | Direct | Manifest anchored to the corpus root and asserted before incremental eviction is trusted | Task 3 | `tests/test_importer.py::test_manifest_anchored_incremental_import` | yes |
++| 11 | Watch: code changes rebuild immediately | Direct | Kept as the rebuild trigger for structured sources, with the OS integration probe | Task 3 | `tests/test_projection.py::test_source_change_triggers_rebuild` | yes |
++| 12 | Watch: document changes only flag `needs_update` | **Adapter** | A2: product driver runs the deterministic pipeline on a docs-only batch | Task 3 | `tests/test_projection.py::test_doc_change_triggers_deterministic_update` | yes |
++| 13 | Per-repo rebuild lock + pending-change queue | Direct | Single serialized writer process; readers never publish; queued work is drained | Task 3 | `tests/test_projection.py::test_single_writer_lock_and_pending_drain` | yes |
++| 14 | Graph-invariance contract | Direct | Rebuild invariant across checkout path, CRLF, edge endpoints; run with the pinned grammar set | Task 3 | `tests/test_projection.py::test_rebuild_invariant_across_roots_and_eols` | yes |
++| 15 | Extraction schema validation | Direct | Plus A4: product read-model validation of the published generation; build warnings become gate failures | Task 3 | `tests/test_read_model_validator.py::test_rejects_bad_endpoints_and_unknown_keys` | yes |
++| 16 | Untrusted semantic fragment sanitizer | Direct | Every generated fragment passes `validate_semantic_fragment` + `sanitize_semantic_fragment` | Task 3 | `tests/test_fragment_generator.py::test_sanitizer_bounds_ids_and_sizes` | yes |
++| 17 | Build canonicalization + validation | Direct | Legacy aliases folded, ids re-derived from source file; warnings are gate failures | Task 3 | `tests/test_projection.py::test_build_warning_fails_the_gate` | yes |
++| 18 | Per-tier replace on re-extraction | Direct | Explicit `ast_sources`/extracted provenance so a code re-extract cannot wipe the document layer | Task 3 | `tests/test_projection.py::test_explicit_provenance_prevents_cross_file_wipes` | yes |
++| 19 | Shrink guard / explicit-overwrite refusal | Direct | `dedup=False` on the guarded build so the shrink guard stays meaningful | Task 3 | `tests/test_projection.py::test_shrink_guard_blocks_silent_loss` | yes |
++| 20 | Entity/label deduplication | Direct | Off the default deterministic path; any dedup pass is audited and pinned | Task 3 | `tests/test_projection.py::test_dedup_disabled_on_guarded_build` | yes |
++| 21 | Orphan/stale-source sweep | Direct | Plus a product junk-node classifier as the last build step | Task 3 | `tests/test_read_model_validator.py::test_junk_node_classifier` | yes |
+ 
+ ### 3.2 Graph construction, schema and atomic writes
+ 
+ | # | Feature | Verdict | Adaptation for SOUL | Owner | Named contract test | Covered? |
+ |---|---|---|---|---|---|---|
+-| 22 | Graph schema/version provenance | **Partial** | Accepted `schema_version` range pinned, unknown version fails closed, manifest binds schema + content hash, `built_at_commit`/date stripped before hashing. **Residual:** Graphify ships no reader-side migration code — a future incompatible schema needs a product migration path | Task 3 (row), residual owner Task 3 | `tests/test_read_model_validator.py::test_unknown_schema_version_fails_closed` | no |
+-| 23 | Deterministic serialization + atomic writes | **Partial** | Canonical one-line JSON, sorted nodes/links/hyperedges, same-directory temp + `os.replace`, plus fsync and a CAS manifest for the whole generation. **Residual:** Graphify guarantees atomicity per artifact and no durability; whole-set durability and power-loss recovery remain product-owned | Task 3 (row), residual owner Task 9 | `tests/test_projection.py::test_atomic_activation_is_fsynced_and_manifest_gated` | no |
+-| 24 | Idempotent export writes | Direct | Every product artifact goes through the idempotent atomic writer (unchanged artifacts keep mtime/inode) | Task 3 | `tests/test_projection.py::test_unchanged_artifact_is_not_rewritten` | no |
++| 22 | Graph schema/version provenance | **Partial** | Accepted `schema_version` range pinned, unknown version fails closed, manifest binds schema + content hash, `built_at_commit`/date stripped before hashing. **Residual:** Graphify ships no reader-side migration code — a future incompatible schema needs a product migration path | Task 3 (row), residual owner Task 3 | `tests/test_read_model_validator.py::test_unknown_schema_version_fails_closed` | yes |
++| 23 | Deterministic serialization + atomic writes | **Partial** | Canonical one-line JSON, sorted nodes/links/hyperedges, same-directory temp + `os.replace`, plus fsync and a CAS manifest for the whole generation. **Residual:** Graphify guarantees atomicity per artifact and no durability; whole-set durability and power-loss recovery remain product-owned | Task 3 (row), residual owner Task 9 | `tests/test_projection.py::test_atomic_activation_is_fsynced_and_manifest_gated` | no (test passes at Task 3; residual open with Task 9) |
++| 24 | Idempotent export writes | Direct | Every product artifact goes through the idempotent atomic writer (unchanged artifacts keep mtime/inode) | Task 3 | `tests/test_projection.py::test_unchanged_artifact_is_not_rewritten` | yes |
+ | 25 | Protected-artifact backup before overwrite | Direct | Back up the whole generation and verify it before replacing the live pointer | Task 9 | `tests/test_operations.py::test_pre_apply_backup_is_verified` | no |
+ 
+ ### 3.3 Clustering and communities
+ 
+ | # | Feature | Verdict | Adaptation for SOUL | Owner | Named contract test | Covered? |
+ |---|---|---|---|---|---|---|
+-| 26 | Leiden → graspologic → Louvain fallback | Direct | One pinned partitioner per generation recorded in the manifest; `graspologic` extras stay out of the locked environment | Task 3 | `tests/test_projection.py::test_pinned_partitioner_recorded_in_manifest` | no |
+-| 27 | Canonical partition input | Direct | Canonical node/edge ordering with `PYTHONHASHSEED=0`; cross-seed determinism asserted | Task 3 | `tests/test_projection.py::test_partition_input_canonical_across_hash_seeds` | no |
+-| 28 | Stable community IDs and remap | Direct | Community ids stay internal; published membership signatures and labels only | Task 3 | `tests/test_projection.py::test_community_ids_internal_and_signed` | no |
+-| 29 | Deterministic hub labels + membership signatures | Direct | Curated labels only; hub labels are placeholders kept out of the reviewed file | Task 3 | `tests/test_projection.py::test_hub_labels_are_placeholders` | no |
+-| 30 | Hub exclusion + AMBIGUOUS-edge downweight | Direct | One documented policy per generation, recorded in the manifest; ambiguity scaling for low-confidence relations | Task 3 | `tests/test_projection.py::test_hub_policy_is_recorded` | no |
+-| 31 | Cohesion scoring | Direct | Structural diagnostic only, never presented as knowledge quality | Task 3 | `tests/test_projection.py::test_cohesion_is_not_a_quality_score` | no |
++| 26 | Leiden → graspologic → Louvain fallback | Direct | One pinned partitioner per generation recorded in the manifest; `graspologic` extras stay out of the locked environment | Task 3 | `tests/test_projection.py::test_pinned_partitioner_recorded_in_manifest` | yes |
++| 27 | Canonical partition input | Direct | Canonical node/edge ordering with `PYTHONHASHSEED=0`; cross-seed determinism asserted | Task 3 | `tests/test_projection.py::test_partition_input_canonical_across_hash_seeds` | yes |
++| 28 | Stable community IDs and remap | Direct | Community ids stay internal; published membership signatures and labels only | Task 3 | `tests/test_projection.py::test_community_ids_internal_and_signed` | yes |
++| 29 | Deterministic hub labels + membership signatures | Direct | Curated labels only; hub labels are placeholders kept out of the reviewed file | Task 3 | `tests/test_projection.py::test_hub_labels_are_placeholders` | yes |
++| 30 | Hub exclusion + AMBIGUOUS-edge downweight | Direct | One documented policy per generation, recorded in the manifest; ambiguity scaling for low-confidence relations | Task 3 | `tests/test_projection.py::test_hub_policy_is_recorded` | yes |
++| 31 | Cohesion scoring | Direct | Structural diagnostic only, never presented as knowledge quality | Task 3 | `tests/test_projection.py::test_cohesion_is_not_a_quality_score` | yes |
+ 
+ ### 3.4 Report, export and retrieval
+ 
+ | # | Feature | Verdict | Adaptation for SOUL | Owner | Named contract test | Covered? |
+ |---|---|---|---|---|---|---|
+-| 32 | Human-readable audit report | **Adapter** | Date/commit/token placeholders stripped before hashing; thin/shown counts recomputed by the validator | Task 3 | `tests/test_projection.py::test_report_bytes_are_date_independent` | no |
+-| 33 | Portable report/export headers | Direct | No absolute checkout path in any published artifact | Task 3 | `tests/test_read_model_validator.py::test_no_absolute_checkout_paths` | no |
+-| 34 | `graph.json` read model | Direct | Always loaded through the pinned Graphify loader so arc direction and confidence backfill are restored | Task 3 | `tests/test_read_model_validator.py::test_direction_and_confidence_restored` | no |
+-| 35 | HTML/Obsidian/wiki export | Direct | Derived, generation-keyed views only; never a source of truth | Task 3 | `tests/test_projection.py::test_html_view_is_generation_keyed` | no |
++| 32 | Human-readable audit report | **Adapter** | Date/commit/token placeholders stripped before hashing; thin/shown counts recomputed by the validator | Task 3 | `tests/test_projection.py::test_report_bytes_are_date_independent` | yes |
++| 33 | Portable report/export headers | Direct | No absolute checkout path in any published artifact | Task 3 | `tests/test_read_model_validator.py::test_no_absolute_checkout_paths` | yes |
++| 34 | `graph.json` read model | Direct | Always loaded through the pinned Graphify loader so arc direction and confidence backfill are restored | Task 3 | `tests/test_read_model_validator.py::test_direction_and_confidence_restored` | yes |
++| 35 | HTML/Obsidian/wiki export | Direct | Derived, generation-keyed views only; never a source of truth | Task 3 | `tests/test_projection.py::test_html_view_is_generation_keyed` | yes |
+ | 36 | GraphML/Cypher/SVG/canvas/DB push | Direct (DB push excluded) | GraphML/SVG may be published into the generation; DB sinks and credential-on-argv paths are excluded and asserted absent | Task 9 | `tests/test_security.py::test_no_db_sink_and_no_credentials_on_argv` | no |
+ | 37 | Query / path / explain retrieval | Direct | A5: root-scoped adapter over library primitives; deterministic ranking, ambiguity refusal, bounded traversal, own byte/token budget; never CLI text | Task 4 | `tests/test_retrieval.py::test_bounded_traversal_and_typed_ambiguity` | no |
+ | 38 | Token-reduction benchmark | **Partial** | Frozen `ceil(utf8_bytes/4)` estimator over the complete canonical payload, response truncation and no-match accounting preserved. **Residual:** Graphify's module has no latency, quality, repeat-trial or interval suite | Task 4 (row), residual owner Task 10 | `tests/test_service.py::test_canonical_token_parity` | no |
+-| 39 | Parallel-edge / multigraph compatibility | Direct | Explicit simple-graph decision for the knowledge graph; parallel-edge behaviour probed, not version-guessed | Task 3 | `tests/test_read_model_validator.py::test_multigraph_probe_and_parallel_edges` | no |
++| 39 | Parallel-edge / multigraph compatibility | Direct | Explicit simple-graph decision for the knowledge graph; parallel-edge behaviour probed, not version-guessed | Task 3 | `tests/test_read_model_validator.py::test_multigraph_probe_and_parallel_edges` | yes |
+ | 40 | Security / path / size / redaction guards | Direct | A7: containment, per-generation size caps, control/bidi/zero-width sanitization and a secret scan over the published generation; redaction treated as defense-in-depth, never a guarantee | Task 9 | `tests/test_security.py::test_containment_caps_and_generation_secret_scan` | no |
+ 
+ Owner totals (primary owner per row): **Task 3 = 35 rows**, **Task 4 = 2 rows** (37, 38), **Task 9 = 3 rows** (25, 36, 40). Task 8 co-owns three rows as the MCP-parity surface (22, 36, 40) in addition to mandatory adapter A6. Rows 22, 23 and 38 are the three partials: they carry the row owner and an explicit residual owner (Task 3, Task 9, Task 10) and are excluded from the 37 verified rows until the residual is closed and the named contract test passes.
+ 
++Task 3 verification (2026-10-25): rows 1–22, 24, 26–35 and 39 pass their named contract tests. Row 22's residual is **closed at Task 3**: the event log is the source of truth, so an incompatible future schema is migrated by a deterministic rebuild from zero into a new content-addressed generation (spec section 7.10), while readers fail closed on unknown schema versions. Row 23's residual (whole-set durability and power-loss recovery) remains open with Task 9.
++
+ MCP parity rows for Task 8 (the same ten operations through MCP, no extra surface): `tests/test_mcp_server.py::test_exactly_ten_tools_with_strict_schemas`, `tests/test_mcp_server.py::test_fixed_root_containment_rejects_project_path`, `tests/test_mcp_server.py::test_capabilities_are_exactly_tools_and_resources`, `tests/test_mcp_server.py::test_no_sampling_prompts_logging_or_completion_handlers`.
+ 
+ ## 4. Explicit exclusions (out of the denominator, with reasons)
+ 
+ Excluded items are **not** counted as covered or uncovered; if any becomes a product requirement it moves into the denominator and must be re-scored.
+ 
+ | Excluded surface | Evidence | Reason |
+ |---|---|---|
+ | Code AST extraction for languages beyond markdown (~40 grammars) | `graphify/extract.py`, `tests/test_partial_cache.py:153-172` | The product is not a code-search product (spec section 1); only the markdown/document layer is applicable |
+ | Model semantic extraction, provider extras and `[all]` (`openai`, `anthropic`, `gemini`, `kimi`, `ollama`, `bedrock`, `tiktoken`, `boto3`) | `graphify/llm.py`, `graphify/pyproject.toml` extras | Requires an API key or downloads model assets; forbidden by the no-model boundary (ADR 0001). Replaced by adapter A1 |
+diff --git a/src/soul_knowledge/fragment_generator.py b/src/soul_knowledge/fragment_generator.py
+new file mode 100644
+index 0000000..5cdad64
+--- /dev/null
++++ b/src/soul_knowledge/fragment_generator.py
+@@ -0,0 +1,213 @@
++"""Deterministic local fragment generator replacing model-backed extraction.
++
++Task 3 of ``docs/superpowers/plans/2026-10-24-superpower-knowledge-soul.md``;
++spec section 13.5 and matrix rows 1-3 (mandatory adapter A1).
++
++The generator parses markdown structure (headings, wikilinks) with one pinned
++grammar and emits Graphify's node/edge schema with stable file-scoped ids
++derived from the relative source path via Graphify's own ``make_id`` recipe.
++There is no model backend here and nothing in this module can reach one: ids,
++labels and edges are pure functions of the source bytes.
++
++* Sources are decoded as UTF-8 and normalized (``\\r\\n``/``\\r`` -> ``\\n``,
++  NFC) so the same logical document produces the same fragment regardless of
++  checkout line-ending conventions (matrix row 14).
++* A source larger than ``max_source_bytes`` is truncated and stamped
++  ``partial``; truncated fragments are never cached or served from cache
++  (matrix row 7).
++* ``FRAGMENT_PROMPT_FINGERPRINT`` is the stable synthetic-prompt fingerprint
++  every fragment carries so deterministic output stays attributable
++  (matrix row 6).
++"""
++
++from __future__ import annotations
++
++import hashlib
++import re
++import unicodedata
++from dataclasses import dataclass, field
++from pathlib import PurePosixPath
++from typing import Any
++
++from graphify.ids import make_id
++
++from soul_knowledge.domain import canonical_json
++
++__all__ = [
++    "FRAGMENT_GENERATOR_VERSION",
++    "FRAGMENT_PROMPT_FINGERPRINT",
++    "MAX_SOURCE_BYTES",
++    "PINNED_GRAMMARS",
++    "FragmentError",
++    "FragmentGenerator",
++    "GeneratedFragment",
++    "file_scoped_id",
++    "slugify",
++]
++
++FRAGMENT_GENERATOR_VERSION = "1.0.0"
++"""Bumping this version changes fragment identity and invalidates the cache."""
++
++PINNED_GRAMMARS: tuple[str, ...] = ("markdown",)
++"""The complete grammar set of the enabled surface (matrix row 1)."""
++
++MAX_SOURCE_BYTES = 1_048_576
++"""Sources beyond this size are truncated and stamped ``partial``."""
++
++FRAGMENT_PROMPT_FINGERPRINT: str = hashlib.sha256(
++    canonical_json(
++        {
++            "generator": "soul-knowledge-deterministic-fragment-generator",
++            "generator_version": FRAGMENT_GENERATOR_VERSION,
++            "grammars": list(PINNED_GRAMMARS),
++            "semantics": "markdown-structure-v1",
++        }
++    ).encode("utf-8")
++).hexdigest()
++"""Stable synthetic prompt fingerprint; a bump is a logged full re-derivation."""
++
++_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
++_WIKILINK_RE = re.compile(r"\[\[([^\[\]|]+)(?:\|[^\[\]]*)?\]\]")
++
++
++class FragmentError(ValueError):
++    """A source cannot be turned into a fragment (e.g. it is not UTF-8)."""
++
++
++def slugify(text: str) -> str:
++    """Deterministic slug: NFKC, casefolded, non-word runs collapsed."""
++    normalized = unicodedata.normalize("NFKC", text).casefold()
++    slug = re.sub(r"[^\w]+", "-", normalized, flags=re.UNICODE).strip("-")
++    return slug or "section"
++
++
++def file_scoped_id(rel_path: str) -> str:
++    """The stable node id for a source file, derived from its relative path.
++
++    Uses Graphify's own canonical id recipe (``graphify.ids.make_id``) so
++    ids reconcile with Graphify's build-time re-derivation instead of
++    ghosting. The suffix is dropped and separators collapse, so
++    ``docs/v1/API Ref.md`` becomes ``docs_v1_api_ref`` on every host.
++    """
++    normalized = rel_path.replace("\\", "/").lstrip("/")
++    while ".." in normalized:
++        normalized = normalized.replace("..", "")
++    stem = PurePosixPath(normalized).with_suffix("").as_posix()
++    return make_id(stem.replace("/", "_")) or "doc"
++
++
++@dataclass(frozen=True)
++class GeneratedFragment:
++    """The raw deterministic fragment for one source file (pre-validation)."""
++
++    source_file: str
++    partial: bool
++    fingerprint: str
++    generator_version: str
++    nodes: tuple[dict[str, Any], ...] = field(default_factory=tuple)
++    edges: tuple[dict[str, Any], ...] = field(default_factory=tuple)
++
++    def to_dict(self) -> dict[str, Any]:
++        return {"nodes": list(self.nodes), "edges": list(self.edges), "hyperedges": []}
++
++
++class FragmentGenerator:
++    """Markdown-structure fragment generator; the only extraction engine."""
++
++    generator_version = FRAGMENT_GENERATOR_VERSION
++
++    def __init__(self, *, max_source_bytes: int = MAX_SOURCE_BYTES) -> None:
++        if max_source_bytes < 1:
++            raise ValueError("max_source_bytes must be positive")
++        self._max_source_bytes = max_source_bytes
++
++    @property
++    def max_source_bytes(self) -> int:
++        return self._max_source_bytes
++
++    def generate(self, *, source_file: str, content: bytes) -> GeneratedFragment:
++        """Parse *content* into Graphify-schema nodes and edges.
++
++        ``source_file`` is the corpus-relative path; it scopes every id the
++        fragment emits and is what later per-file re-extraction replaces on.
++        """
++        partial = len(content) > self._max_source_bytes
++        raw = content[: self._max_source_bytes] if partial else content
++        try:
++            text = raw.decode("utf-8")
++        except UnicodeDecodeError as error:
++            raise FragmentError(f"{source_file!r} is not UTF-8: {error}") from error
++        text = unicodedata.normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n"))
++
++        file_id = file_scoped_id(source_file)
++        headings: list[tuple[int, str]] = [
++            (len(match.group(1)), match.group(2)) for line in text.split("\n") if (match := _HEADING_RE.match(line))
++        ]
++        title = headings[0][1] if headings and headings[0][0] == 1 else None
++        sections = headings[1:] if title is not None else headings
++
++        file_node: dict[str, Any] = {
++            "id": file_id,
++            "label": title or PurePosixPath(source_file).stem,
++            "file_type": "document",
++            "source_file": source_file,
++            "heading_level": 0,
++        }
++        nodes: list[dict[str, Any]] = [file_node]
++        edges: list[dict[str, Any]] = []
++
++        stack: list[tuple[int, str]] = []
++        used: dict[str, int] = {}
++        for level, heading in sections:
++            base = slugify(heading)
++            occurrence = used.get(base, 0) + 1
++            used[base] = occurrence
++            section_id = make_id(file_id, base if occurrence == 1 else f"{base}_{occurrence}")
++            while stack and stack[-1][0] >= level:
++                stack.pop()
++            parent_id = stack[-1][1] if stack else file_id
++            stack.append((level, section_id))
++            nodes.append(
++                {
++                    "id": section_id,
++                    "label": heading,
++                    "file_type": "document",
++                    "source_file": source_file,
++                    "heading_level": level,
++                }
++            )
++            edges.append(
++                {
++                    "source": parent_id,
++                    "target": section_id,
++                    "relation": "contains",
++                    "confidence": "EXTRACTED",
++                    "source_file": source_file,
++                }
++            )
++
++        seen_links: set[str] = set()
++        for match in _WIKILINK_RE.finditer(text):
++            target_text = match.group(1).strip()
++            if not target_text or target_text in seen_links:
++                continue
++            seen_links.add(target_text)
++            target_path = target_text if PurePosixPath(target_text).suffix else f"{target_text}.md"
++            edges.append(
++                {
++                    "source": file_id,
++                    "target": file_scoped_id(target_path),
++                    "relation": "references",
++                    "confidence": "EXTRACTED",
++                    "source_file": source_file,
++                }
++            )
++
++        return GeneratedFragment(
++            source_file=source_file,
++            partial=partial,
++            fingerprint=FRAGMENT_PROMPT_FINGERPRINT,
++            generator_version=FRAGMENT_GENERATOR_VERSION,
++            nodes=tuple(nodes),
++            edges=tuple(edges),
++        )
+diff --git a/src/soul_knowledge/graphify_adapter.py b/src/soul_knowledge/graphify_adapter.py
+new file mode 100644
+index 0000000..7942d73
+--- /dev/null
++++ b/src/soul_knowledge/graphify_adapter.py
+@@ -0,0 +1,341 @@
++"""Adapter boundary between the product and the pinned Graphify library.
++
++Task 3 of ``docs/superpowers/plans/2026-10-24-superpower-knowledge-soul.md``;
++spec section 13.5 and the mandatory adapters A1/A3 of the feature matrix.
++
++Only deterministic, local Graphify primitives are imported here
++(``graphify.build``, ``graphify.validate``, ``graphify.semantic_cleanup``,
++``graphify.cluster``, ``graphify.analyze``, ``graphify.affected``,
++``graphify.multigraph_compat``, ``graphify.ids``). The forbidden roots
++(``graphify.llm``, ``graphify.serve``, ``graphify.prs``, ``graphify.ingest``,
++``graphify.transcribe``, ``graphify.mcp_ingest``, ``graphify.exporters``) are
++never touched; ``tests/test_no_ai_runtime.py`` statically enforces that.
++
++Every fragment — generated locally or supplied by a caller — passes Graphify's
++own ``validate_semantic_fragment`` and ``sanitize_semantic_fragment`` and then
++``validate_extraction`` before it may become an :class:`ExtractionFragment`.
++"""
++
++from __future__ import annotations
++
++import copy
++import importlib.util
++import os
++from collections.abc import Iterable, Mapping
++from pathlib import Path
++from typing import TYPE_CHECKING, Any
++
++import networkx as nx
++from graphify.affected import load_graph as _graphify_load_graph
++from graphify.analyze import god_nodes as _graphify_god_nodes
++from graphify.build import build_from_json
++from graphify.cluster import cluster as _graphify_cluster
++from graphify.cluster import community_member_sigs, score_all
++from graphify.multigraph_compat import MultigraphCapabilityResult, probe_multigraph_capabilities
++from graphify.semantic_cleanup import sanitize_semantic_fragment, validate_semantic_fragment
++from graphify.validate import validate_extraction
++from pydantic import BaseModel, ConfigDict, Field
++
++from soul_knowledge.domain import RelationKind, canonical_json
++from soul_knowledge.fragment_generator import FRAGMENT_GENERATOR_VERSION, FRAGMENT_PROMPT_FINGERPRINT, FragmentGenerator
++
++if TYPE_CHECKING:
++    from soul_knowledge.projection import FragmentCache
++
++__all__ = [
++    "ACCEPTED_SCHEMA_VERSIONS",
++    "ADAPTER_VERSION",
++    "CONFIDENCE_BY_RELATION",
++    "CONFIDENCE_SCORE",
++    "GRAPHIFY_PARTITIONER",
++    "PINNED_HUB_POLICY",
++    "ExtractionFragment",
++    "FragmentValidationError",
++    "GraphifyAdapter",
++]
++
++ADAPTER_VERSION = "1.0.0"
++
++# graphify.export.GRAPH_SCHEMA_VERSION at the pinned 0.9.95; the read-model
++# validator fails closed on anything outside this set (matrix row 22).
++ACCEPTED_SCHEMA_VERSIONS: frozenset[int] = frozenset({1})
++
++CONFIDENCE_BY_RELATION: dict[RelationKind, str] = {
++    RelationKind.PARENT_OF: "EXTRACTED",
++    RelationKind.DERIVED_FROM: "EXTRACTED",
++    RelationKind.LEARNED_FROM: "INFERRED",
++    RelationKind.APPLIED_IN: "INFERRED",
++    RelationKind.SUPPORTS: "INFERRED",
++    RelationKind.CAUSES: "INFERRED",
++    RelationKind.DEPENDS_ON: "INFERRED",
++    RelationKind.CONTRADICTS: "AMBIGUOUS",
++    RelationKind.DUPLICATES: "AMBIGUOUS",
++    RelationKind.SUPERSEDES: "AMBIGUOUS",
++}
++"""Deterministic provenance/confidence mapping for the typed relation allowlist."""
++
++CONFIDENCE_SCORE: dict[str, float] = {"EXTRACTED": 1.0, "INFERRED": 0.55, "AMBIGUOUS": 0.2}
++"""Matches ``graphify.export._CONFIDENCE_SCORE_DEFAULTS`` at the pin."""
++
++PINNED_HUB_POLICY: dict[str, Any] = {"exclude_hubs_percentile": 99, "ambiguous_scale": 0.5}
++"""The one documented hub/ambiguity policy per generation (matrix row 30)."""
++
++
++def _detect_partitioner() -> dict[str, Any]:
++    """Pin the partitioner for this environment (matrix row 26).
++
++    ``graspologic`` extras stay out of the locked environment, so the pinned
++    partitioner is NetworkX Louvain with Graphify's fixed seed. If a future
++    environment review ever admits graspologic, this record changes and every
++    generation manifest records the switch.
++    """
++    if importlib.util.find_spec("graspologic") is not None:  # pragma: no cover - locked out
++        return {"name": "graspologic-leiden", "seed": 42, "resolution": 1.0}
++    return {"name": "networkx-louvain", "seed": 42, "resolution": 1.0}
++
++
++GRAPHIFY_PARTITIONER: dict[str, Any] = _detect_partitioner()
++
++
++class FragmentValidationError(ValueError):
++    """A fragment failed Graphify's validate/sanitize boundary."""
++
++    def __init__(self, errors: list[str]) -> None:
++        super().__init__("invalid extraction fragment: " + "; ".join(errors))
++        self.errors = tuple(errors)
++
++
++class ExtractionFragment(BaseModel):
++    """A validated, sanitized Graphify-schema fragment with provenance."""
++
++    model_config = ConfigDict(frozen=True)
++
++    source_file: str
++    partial: bool = False
++    fingerprint: str = FRAGMENT_PROMPT_FINGERPRINT
++    generator_version: str = FRAGMENT_GENERATOR_VERSION
++    nodes: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
++    edges: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
++    hyperedges: tuple[dict[str, Any], ...] = Field(default_factory=tuple)
++
++    def to_dict(self) -> dict[str, Any]:
++        return {
++            "nodes": [dict(node) for node in self.nodes],
++            "edges": [dict(edge) for edge in self.edges],
++            "hyperedges": [dict(hyperedge) for hyperedge in self.hyperedges],
++        }
++
++
++class GraphifyAdapter:
++    """The only door to Graphify primitives the product uses."""
++
++    def __init__(self, *, generator: FragmentGenerator | None = None, cache: FragmentCache | None = None) -> None:
++        self._generator = generator if generator is not None else FragmentGenerator()
++        self._generator_version = generator.generator_version if generator is not None else FRAGMENT_GENERATOR_VERSION
++        self._cache = cache
++
++    # ------------------------------------------------------------ fragments
++
++    def generate_fragment(
++        self,
++        nodes: Iterable[Mapping[str, Any]],
++        edges: Iterable[Mapping[str, Any]],
++        *,
++        source_file: str = "",
++        hyperedges: Iterable[Mapping[str, Any]] = (),
++        partial: bool = False,
++    ) -> ExtractionFragment:
++        """Validate and sanitize caller-supplied nodes/edges into a fragment.
++
++        This is the deterministic replacement for model-backed semantic
++        extraction: Graphify's ``validate_semantic_fragment`` bounds ids and
++        sizes, ``sanitize_semantic_fragment`` strips rationale/concept-tier
++        nodes and their edges, and ``validate_extraction`` enforces the
++        canonical schema. Dangling references edges (unresolved wikilinks) are
++        tolerated exactly the way ``graphify.build`` tolerates them; the
++        importer reports and resolves them against the store.
++        """
++        raw: dict[str, Any] = {
++            "nodes": [dict(node) for node in nodes],
++            "edges": [dict(edge) for edge in edges],
++            "hyperedges": [dict(hyperedge) for hyperedge in hyperedges],
++        }
++        semantic_errors = validate_semantic_fragment(raw)
++        if semantic_errors:
++            raise FragmentValidationError(semantic_errors)
++        cleaned = sanitize_semantic_fragment(raw)
++        schema_errors = [error for error in validate_extraction(cleaned) if "does not match any node id" not in error]
++        if schema_errors:
++            raise FragmentValidationError(schema_errors)
++        return ExtractionFragment(
++            source_file=source_file,
++            partial=partial,
++            nodes=tuple(dict(node) for node in cleaned.get("nodes", [])),
++            edges=tuple(dict(edge) for edge in cleaned.get("edges", [])),
++            hyperedges=tuple(dict(hyperedge) for hyperedge in cleaned.get("hyperedges", []) or []),
++        )
++
++    def fragment_from_markdown(self, *, source_file: str, content: bytes) -> ExtractionFragment:
++        """Generate a fragment from markdown bytes through the local generator.
++
++        The content-hash cache is consulted only for complete sources; a
++        truncated (``partial``) source is re-derived every time and never
++        poisons the cache (matrix row 7). Cache keys are content + relative
++        path, never stat data (matrix row 4).
++        """
++        key: str | None = None
++        if self._cache is not None:
++            key = self._cache.key_for(source_file, content)
++            cached = self._cache.get(key)
++            if cached is not None:
++                return ExtractionFragment.model_validate(cached)
++        generated = self._generator.generate(source_file=source_file, content=content)
++        fragment = self.generate_fragment(
++            generated.nodes,
++            generated.edges,
++            source_file=source_file,
++            partial=generated.partial,
++        )
++        if self._cache is not None and key is not None and not fragment.partial:
++            self._cache.put(key, fragment.model_dump(mode="json"))
++        return fragment
++
++    def merge_fragments(self, fragments: Iterable[ExtractionFragment]) -> dict[str, Any]:
++        """Concatenate per-file fragments into one extraction dict."""
++        nodes: list[dict[str, Any]] = []
++        edges: list[dict[str, Any]] = []
++        hyperedges: list[dict[str, Any]] = []
++        for fragment in fragments:
++            nodes.extend(dict(node) for node in fragment.nodes)
++            edges.extend(dict(edge) for edge in fragment.edges)
++            hyperedges.extend(dict(hyperedge) for hyperedge in fragment.hyperedges)
++        return {"nodes": nodes, "edges": edges, "hyperedges": hyperedges}
++
++    def replace_file_tier(self, extraction: Mapping[str, Any], fragment: ExtractionFragment) -> dict[str, Any]:
++        """Replace exactly one file's tier inside a merged extraction.
++
++        Explicit per-file provenance means re-extracting one source can never
++        wipe another file's nodes (matrix row 18): only nodes whose
++        ``source_file`` matches the new fragment are dropped, and edges are
++        kept only while both endpoints survive.
++        """
++        replaced = fragment.source_file
++        surviving_ids = {
++            str(node["id"])
++            for node in extraction.get("nodes", [])
++            if isinstance(node, Mapping) and node.get("source_file") != replaced
++        }
++        nodes = [
++            dict(node)
++            for node in extraction.get("nodes", [])
++            if isinstance(node, Mapping) and str(node.get("id")) in surviving_ids
++        ]
++        nodes.extend(dict(node) for node in fragment.nodes)
++        surviving_ids |= {node["id"] for node in fragment.nodes}
++        edges = [
++            dict(edge)
++            for edge in extraction.get("edges", [])
++            if isinstance(edge, Mapping) and edge.get("source") in surviving_ids and edge.get("target") in surviving_ids
++        ]
++        edges.extend(dict(edge) for edge in fragment.edges)
++        return {"nodes": nodes, "edges": edges, "hyperedges": list(extraction.get("hyperedges", []))}
++
++    # ---------------------------------------------------------------- graph
++
++    @property
++    def generator_version(self) -> str:
++        """The fragment-generator build this adapter runs (cache namespace pin)."""
++        return self._generator_version
++
++    @property
++    def fragment_fingerprint(self) -> str:
++        """The stable synthetic prompt fingerprint carried by every fragment."""
++        return FRAGMENT_PROMPT_FINGERPRINT
++
++    def validate_extraction_strict(self, extraction: Mapping[str, Any]) -> list[str]:
++        """Fail-closed validation of an assembled extraction (build gate).
++
++        Combines Graphify's semantic-fragment bounds (id charset, sizes) with
++        the extraction schema validator. Unlike ``generate_fragment``, no
++        dangling-endpoint tolerance applies here: the event store enforces
++        relation integrity, so a dangling endpoint in an assembled extraction
++        is a defect, not an unresolved wikilink.
++        """
++        raw = {
++            "nodes": [dict(node) for node in extraction.get("nodes", [])],
++            "edges": [dict(edge) for edge in extraction.get("edges", [])],
++            "hyperedges": [dict(hyperedge) for hyperedge in extraction.get("hyperedges", [])],
++        }
++        errors = validate_semantic_fragment(raw)
++        errors.extend(validate_extraction(raw))
++        return errors
++
++    def build_graph(self, extraction: Mapping[str, Any]) -> nx.DiGraph:
++        """Assemble the NetworkX graph through Graphify's builder.
++
++        ``directed=True`` preserves relation direction; ``dedup=False`` keeps
++        the shrink guard meaningful and never coalesces distinct ids
++        (matrix rows 19-20). Node/edge lists are sorted first so the build is
++        canonical regardless of insertion order (matrix row 27).
++        """
++        prepared = copy.deepcopy(dict(extraction))
++        prepared["nodes"] = sorted(prepared.get("nodes", []), key=canonical_json)
++        prepared["edges"] = sorted(prepared.get("edges", []), key=canonical_json)
++        graph = build_from_json(prepared, directed=True, dedup=False)
++        if not isinstance(graph, nx.DiGraph):  # pragma: no cover - build contract
++            raise TypeError(f"expected a directed graph, got {type(graph).__name__}")
++        return graph
++
++    def partition(self, graph: nx.Graph) -> dict[int, list[str]]:
++        """Community detection with the pinned partitioner and hub policy.
++
++        ``GRAPHIFY_AMBIGUOUS_SCALE`` is removed from the environment for the
++        duration of the call so the recorded policy — not ambient state —
++        decides (spec section 13.5: one pinned partitioner per generation).
++        """
++        saved = os.environ.pop("GRAPHIFY_AMBIGUOUS_SCALE", None)
++        try:
++            return _graphify_cluster(
++                graph,
++                resolution=float(GRAPHIFY_PARTITIONER["resolution"]),
++                exclude_hubs_percentile=int(PINNED_HUB_POLICY["exclude_hubs_percentile"]),
++                ambiguous_scale=float(PINNED_HUB_POLICY["ambiguous_scale"]),
++            )
++        finally:
++            if saved is not None:
++                os.environ["GRAPHIFY_AMBIGUOUS_SCALE"] = saved
++
++    def community_signatures(self, communities: Mapping[int, list[str]]) -> dict[str, list[str]]:
++        """Published membership signatures; internal community ids stay inside."""
++        sigs = community_member_sigs(dict(communities))
++        return {sig: sorted(str(member) for member in communities[cid]) for cid, sig in sigs.items()}
++
++    def cohesion_by_signature(self, graph: nx.Graph, communities: Mapping[int, list[str]]) -> dict[str, float]:
++        """Cohesion keyed by membership signature (structural diagnostic only)."""
++        sigs = community_member_sigs(dict(communities))
++        return {sigs[cid]: score for cid, score in score_all(graph, dict(communities)).items()}
++
++    def god_nodes(self, graph: nx.Graph, *, top_n: int = 10) -> list[dict[str, Any]]:
++        """Most-connected real entities (Graphify ``analyze.god_nodes``)."""
++        return _graphify_god_nodes(graph, top_n=top_n)
++
++    def load_graph(self, path: str | Path) -> nx.DiGraph:
++        """Load ``graph.json`` through the pinned Graphify loader.
++
++        The loader forces ``directed=True`` and normalizes the links key, so
++        arc direction and confidence backfill survive the round trip
++        (matrix row 34). The CLI is never invoked.
++        """
++        graph = _graphify_load_graph(Path(path))
++        if not graph.is_directed():  # pragma: no cover - loader contract
++            raise TypeError("the pinned loader must restore arc direction")
++        return graph  # type: ignore[return-value]
++
++    def multigraph_probe(self) -> MultigraphCapabilityResult:
++        """Behavior-based NetworkX multigraph capability probe (matrix row 39).
++
++        The knowledge graph is an explicit simple-graph decision; the probe is
++        run, never version-guessed, so a runtime that lost keyed-edge semantics
++        is detected rather than assumed.
++        """
++        return probe_multigraph_capabilities()
+diff --git a/src/soul_knowledge/importer.py b/src/soul_knowledge/importer.py
+new file mode 100644
+index 0000000..4e2ab09
+--- /dev/null
++++ b/src/soul_knowledge/importer.py
+@@ -0,0 +1,365 @@
++"""Deterministic structured seed import.
++
++Task 3 of ``docs/superpowers/plans/2026-10-24-superpower-knowledge-soul.md``;
++spec sections 7 (event flow) and 13.5 (deterministic generation), matrix
++row 10 (manifest-anchored incremental import).
++
++Imports are *structured*: the caller supplies an explicit
++:class:`~soul_knowledge.domain.PrimaryDomain` mapping and a logical
++``source_uri``; no semantic AI extraction is involved. The importer
++
++* registers the hash-identified source version through ``SourceRegistry``,
++* guarantees the knowledge root and the seven primary roots exist,
++* parses the source with the deterministic fragment generator (adapter A1),
++* appends node/relation events with import-scoped idempotency keys, so a
++  duplicate import replays idempotently and never moves the knowledge
++  watermark, and
++* resolves wikilinks against the store only when the target file has itself
++  been imported, preserving relation integrity.
++
++Directory imports are incremental through a manifest that is *anchored* to
++the resolved corpus root and keyed by content hash, never stat data: a
++manifest written for another root fails closed.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import os
++from pathlib import Path
++
++from pydantic import BaseModel, ConfigDict
++
++from soul_knowledge.domain import Event, EventKind, Node, NodeKind, PrimaryDomain, Relation, RelationKind
++from soul_knowledge.fragment_generator import FRAGMENT_GENERATOR_VERSION
++from soul_knowledge.graphify_adapter import GraphifyAdapter
++from soul_knowledge.source_registry import ParserVersions, SourceKind, SourceRegistry
++from soul_knowledge.store import EventStore
++
++__all__ = [
++    "DEFAULT_PARSER_VERSIONS",
++    "KNOWLEDGE_ROOT_ID",
++    "ImportManifestError",
++    "ImportReceipt",
++    "SeedImporter",
++]
++
++KNOWLEDGE_ROOT_ID = "KROOT"
++
++DEFAULT_PARSER_VERSIONS = ParserVersions(
++    parser_version="markdown-heading-1",
++    normalization_version="utf8-nfc-crlf-lf-1",
++    engine_version=FRAGMENT_GENERATOR_VERSION,
++    scoring_contract_version="0-unscored",
++)
++"""The compatibility versions stamped onto every imported source version."""
++
++
++class ImportManifestError(RuntimeError):
++    """The incremental import manifest is missing, unreadable or mis-anchored."""
++
++
++class ImportReceipt(BaseModel):
++    """The result of one structured import (spec section 7: ids and counts)."""
++
++    model_config = ConfigDict(frozen=True)
++
++    source_version_id: str
++    content_sha256: str
++    domain: PrimaryDomain
++    node_ids: tuple[str, ...] = ()
++    relations_added: int = 0
++    events_appended: int = 0
++    idempotent_replay: bool = False
++    unresolved_links: tuple[str, ...] = ()
++    partial: bool = False
++
++
++class SeedImporter:
++    """Imports structured markdown sources into the event store."""
++
++    def __init__(
++        self,
++        store: EventStore,
++        *,
++        registry: SourceRegistry | None = None,
++        adapter: GraphifyAdapter | None = None,
++        parser_versions: ParserVersions | None = None,
++        state_dir: str | Path | None = None,
++        actor: str = "seed-importer",
++    ) -> None:
++        self._store = store
++        self._registry = registry if registry is not None else SourceRegistry(store)
++        self._adapter = adapter if adapter is not None else GraphifyAdapter()
++        self._parser_versions = parser_versions if parser_versions is not None else DEFAULT_PARSER_VERSIONS
++        self._state_dir = Path(state_dir) if state_dir is not None else None
++        self._actor = actor
++
++    # ---------------------------------------------------------------- roots
++
++    def ensure_roots(self, source_version_id: str) -> None:
++        """Guarantee the knowledge root and the seven primary roots exist.
++
++        Root events use fixed idempotency keys, so the roots are materialized
++        exactly once no matter how many imports run.
++        """
++        root = Node(
++            node_id=KNOWLEDGE_ROOT_ID,
++            kind=NodeKind.ROOT,
++            domain=PrimaryDomain.P1,
++            summary="Knowledge Root",
++            payload={"source_file": "soul://roots"},
++            provenance=("soul://roots",),
++            source_version_id=source_version_id,
++        )
++        self._upsert(root, source_version_id, idempotency_key=f"soul:root:{KNOWLEDGE_ROOT_ID}")
++        for domain in PrimaryDomain:
++            primary = Node(
++                node_id=domain.value,
++                parent_id=KNOWLEDGE_ROOT_ID,
++                kind=NodeKind.PRIMARY,
++                domain=domain,
++                summary=domain.title,
++                payload={"source_file": "soul://roots"},
++                provenance=("soul://roots",),
++                source_version_id=source_version_id,
++            )
++            self._upsert(primary, source_version_id, idempotency_key=f"soul:root:{domain.value}")
++            self._relate(
++                Relation(kind=RelationKind.PARENT_OF, source_node_id=KNOWLEDGE_ROOT_ID, target_node_id=domain.value),
++                domain=domain,
++                source_version_id=source_version_id,
++                idempotency_key=f"soul:root-rel:{domain.value}",
++            )
++
++    # ---------------------------------------------------------------- files
++
++    def import_file(
++        self,
++        path: Path,
++        *,
++        domain: PrimaryDomain,
++        source_uri: str,
++        source_scope: str | None = None,
++    ) -> ImportReceipt:
++        """Import one structured markdown file under an explicit domain mapping.
++
++        ``source_scope`` overrides the id scope; directory imports pass the
++        corpus-relative path so same-named files in different directories get
++        distinct file-scoped ids.
++        """
++        if not isinstance(domain, PrimaryDomain):
++            raise TypeError(f"an explicit PrimaryDomain mapping is required, got {domain!r}")
++        path = Path(path)
++        content = path.read_bytes()
++        scope = source_scope if source_scope is not None else path.name
++        version = self._registry.observe(path.resolve(), SourceKind.OPERATOR_IMPORT, self._parser_versions)
++        self.ensure_roots(version.source_version_id)
++        fragment = self._adapter.fragment_from_markdown(source_file=scope, content=content)
++
++        children: dict[str, int] = {}
++        for edge in fragment.edges:
++            if edge.get("relation") == "contains":
++                children[str(edge["source"])] = children.get(str(edge["source"]), 0) + 1
++
++        node_ids: list[str] = []
++        appended = 0
++        replays = 0
++        for index, item in enumerate(fragment.nodes):
++            node_id = str(item["id"])
++            if index == 0:
++                kind, parent_id = NodeKind.CHILD, domain.value
++            else:
++                kind = NodeKind.BRANCH if children.get(node_id) else NodeKind.LEAF
++                parent_id = next(
++                    (str(edge["source"]) for edge in fragment.edges if edge.get("target") == node_id),
++                    domain.value,
++                )
++            node = Node(
++                node_id=node_id,
++                parent_id=parent_id,
++                kind=kind,
++                domain=domain,
++                summary=str(item.get("label") or node_id),
++                payload={
++                    "source_file": scope,
++                    "heading_level": int(item.get("heading_level", 0)),
++                },
++                provenance=(source_uri,),
++                context_tags=(domain.value, "seed-import"),
++                source_version_id=version.source_version_id,
++            )
++            receipt = self._upsert(
++                node, version.source_version_id, idempotency_key=f"import:{version.source_version_id}:{node_id}"
++            )
++            appended += 0 if receipt.idempotent_replay else 1
++            replays += 1 if receipt.idempotent_replay else 0
++            node_ids.append(node_id)
++
++        relations_added = 0
++        if node_ids:
++            receipt = self._relate(
++                Relation(kind=RelationKind.PARENT_OF, source_node_id=domain.value, target_node_id=node_ids[0]),
++                domain=domain,
++                source_version_id=version.source_version_id,
++                idempotency_key=f"import:{version.source_version_id}:{domain.value}:parent_of:{node_ids[0]}",
++            )
++            relations_added += 0 if receipt.idempotent_replay else 1
++            appended += 0 if receipt.idempotent_replay else 1
++            replays += 1 if receipt.idempotent_replay else 0
++        for edge in fragment.edges:
++            if edge.get("relation") != "contains":
++                continue
++            source_id, target_id = str(edge["source"]), str(edge["target"])
++            receipt = self._relate(
++                Relation(kind=RelationKind.PARENT_OF, source_node_id=source_id, target_node_id=target_id),
++                domain=domain,
++                source_version_id=version.source_version_id,
++                idempotency_key=f"import:{version.source_version_id}:{source_id}:parent_of:{target_id}",
++            )
++            relations_added += 0 if receipt.idempotent_replay else 1
++            appended += 0 if receipt.idempotent_replay else 1
++            replays += 1 if receipt.idempotent_replay else 0
++
++        unresolved: list[str] = []
++        for edge in fragment.edges:
++            if edge.get("relation") != "references":
++                continue
++            target_id = str(edge["target"])
++            if self._store.node_version(target_id) == 0:
++                unresolved.append(target_id)
++                continue
++            source_id = str(edge["source"])
++            receipt = self._relate(
++                Relation(kind=RelationKind.DEPENDS_ON, source_node_id=source_id, target_node_id=target_id),
++                domain=domain,
++                source_version_id=version.source_version_id,
++                idempotency_key=f"import:{version.source_version_id}:{source_id}:depends_on:{target_id}",
++            )
++            relations_added += 0 if receipt.idempotent_replay else 1
++            appended += 0 if receipt.idempotent_replay else 1
++            replays += 1 if receipt.idempotent_replay else 0
++
++        total = appended + replays
++        return ImportReceipt(
++            source_version_id=version.source_version_id,
++            content_sha256=hashlib.sha256(content).hexdigest(),
++            domain=domain,
++            node_ids=tuple(node_ids),
++            relations_added=relations_added,
++            events_appended=appended,
++            idempotent_replay=total > 0 and appended == 0,
++            unresolved_links=tuple(sorted(unresolved)),
++            partial=fragment.partial,
++        )
++
++    def import_directory(
++        self,
++        root: Path,
++        *,
++        domain: PrimaryDomain,
++        source_uri_prefix: str = "soul://corpus",
++    ) -> list[ImportReceipt]:
++        """Incrementally import every markdown file under *root*.
++
++        The manifest is anchored to the resolved root and keyed by content
++        hash: unchanged files are skipped, a content change re-imports exactly
++        the changed file, and a manifest anchored to a different root fails
++        closed (matrix row 10). A second pass resolves wikilinks whose targets
++        were imported in the first pass.
++        """
++        if self._state_dir is None:
++            raise ImportManifestError("import_directory requires a state_dir for the anchored manifest")
++        root = Path(root).resolve()
++        manifest_path = self._state_dir / "import_manifest.json"
++        previous: dict[str, dict[str, str]] = {}
++        if manifest_path.exists():
++            try:
++                stored = json.loads(manifest_path.read_text(encoding="utf-8"))
++            except (OSError, json.JSONDecodeError) as error:
++                raise ImportManifestError(f"unreadable import manifest {manifest_path}: {error}") from error
++            if stored.get("root") != str(root):
++                raise ImportManifestError(
++                    f"import manifest is anchored to {stored.get('root')!r}, not {str(root)!r}; refusing to trust it"
++                )
++            previous = dict(stored.get("files", {}))
++
++        current: dict[str, str] = {}
++        for file in sorted(root.rglob("*.md"), key=lambda item: item.as_posix()):
++            relative = file.relative_to(root).as_posix()
++            current[relative] = hashlib.sha256(file.read_bytes()).hexdigest()
++
++        receipts: list[ImportReceipt] = []
++        imported: dict[str, ImportReceipt] = {}
++        for relative, digest in sorted(current.items()):
++            if previous.get(relative, {}).get("sha256") == digest:
++                continue
++            receipt = self.import_file(
++                root / relative,
++                domain=domain,
++                source_uri=f"{source_uri_prefix}/{relative}",
++                source_scope=relative,
++            )
++            receipts.append(receipt)
++            imported[relative] = receipt
++        # Second pass: resolve links whose targets arrived in the first pass.
++        # Every event key is import-scoped, so this pass is free of duplicates.
++        for relative in sorted(current):
++            self.import_file(
++                root / relative,
++                domain=domain,
++                source_uri=f"{source_uri_prefix}/{relative}",
++                source_scope=relative,
++            )
++
++        manifest = {
++            "root": str(root),
++            "files": {
++                relative: {
++                    "sha256": digest,
++                    "source_version_id": (
++                        imported[relative].source_version_id
++                        if relative in imported
++                        else previous.get(relative, {}).get("source_version_id", "")
++                    ),
++                }
++                for relative, digest in sorted(current.items())
++            },
++        }
++        self._state_dir.mkdir(parents=True, exist_ok=True)
++        tmp = self._state_dir / f"import_manifest.json.tmp-{os.getpid()}"
++        with open(tmp, "w", encoding="utf-8") as handle:
++            handle.write(json.dumps(manifest, sort_keys=True, indent=2) + "\n")
++            handle.flush()
++            os.fsync(handle.fileno())
++        os.replace(tmp, manifest_path)
++        return receipts
++
++    # -------------------------------------------------------------- plumbing
++
++    def _upsert(self, node: Node, source_version_id: str, *, idempotency_key: str):
++        return self._store.append_domain(
++            Event(
++                kind=EventKind.NODE_UPSERT,
++                node_id=node.node_id,
++                domain=node.domain,
++                node=node,
++                source_version_id=source_version_id,
++                actor=self._actor,
++            ),
++            idempotency_key=idempotency_key,
++        )
++
++    def _relate(self, relation: Relation, *, domain: PrimaryDomain, source_version_id: str, idempotency_key: str):
++        return self._store.append_domain(
++            Event(
++                kind=EventKind.RELATION_ADD,
++                node_id=relation.source_node_id,
++                domain=domain,
++                relation=relation,
++                source_version_id=source_version_id,
++                actor=self._actor,
++            ),
++            idempotency_key=idempotency_key,
++        )
+diff --git a/src/soul_knowledge/projection.py b/src/soul_knowledge/projection.py
+new file mode 100644
+index 0000000..843fb66
+--- /dev/null
++++ b/src/soul_knowledge/projection.py
+@@ -0,0 +1,638 @@
++"""Single serialized projector and content-addressed, atomically activated generations.
++
++Task 3 of ``docs/superpowers/plans/2026-10-24-superpower-knowledge-soul.md``;
++spec section 7.4 and matrix adapter A3.
++
++Flow (all inside one non-blocking rebuild lock, so there is exactly one
++writer per corpus root):
++
++1. Replay knowledge-affecting domain events in ``knowledge_seq`` order up to
++   the target watermark (the store's current knowledge high-water mark, or an
++   explicit fixed mark for deterministic rebuild probes).
++2. Assemble the Graphify-schema extraction, validate it strictly (build
++   warnings are gate failures), build the directed graph with ``dedup=False``
++   and partition it with the pinned partitioner and hub policy.
++3. Write a content-addressed generation directory (``graph.json``,
++   ``GRAPH_REPORT.md``, ``analysis.json``, ``labels.json``,
++   ``signatures.json``, ``graph.html``, ``manifest.json``). Every artifact is
++   written through an idempotent atomic writer and fsynced; unchanged bytes
++   keep their inode. The manifest binds the schema version, the pinned
++   partitioner, the hub policy, the generator version, the corpus
++   high-water mark and per-artifact content hashes. Dates and commit stamps
++   never enter a generation.
++4. Validate the whole generation with the product read-model validator; a
++   failure raises and nothing is activated.
++5. Activate: one store transaction compares-and-swaps
++   ``active_projection_version``/``active_projection_watermark`` — an older
++   knowledge watermark can never replace a newer one — then the ``CURRENT``
++   pointer is swapped atomically (same-directory temp file, ``os.replace``,
++   directory fsync) and only when it actually changes.
++
++Crash discipline: the pointer swap is last, so a crash mid-activation leaves
++the previous generation serving; the store CAS then disagrees with the
++pointer, and :meth:`GraphProjector.repair_if_stale` — also the
++``AuditLog.recover_incomplete(projection_repair=...)`` hook — re-derives the
++content-addressed generation and re-points ``CURRENT``.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import os
++from collections.abc import Iterator, Mapping
++from contextlib import contextmanager
++from datetime import UTC, datetime
++from pathlib import Path
++from typing import Any
++
++from pydantic import BaseModel, ConfigDict
++
++from soul_knowledge.domain import Event, EventKind, Node, RelationKind, canonical_json, quantize_score
++from soul_knowledge.graphify_adapter import (
++    ADAPTER_VERSION,
++    CONFIDENCE_BY_RELATION,
++    CONFIDENCE_SCORE,
++    GRAPHIFY_PARTITIONER,
++    PINNED_HUB_POLICY,
++    GraphifyAdapter,
++)
++from soul_knowledge.read_model_validator import ReadModelValidator
++from soul_knowledge.store import EventStore
++
++try:
++    import fcntl
++except ImportError:  # pragma: no cover - POSIX-only fallback
++    fcntl = None  # type: ignore[assignment]
++
++__all__ = [
++    "ARTIFACT_NAMES",
++    "FragmentCache",
++    "GraphProjector",
++    "ProjectionError",
++    "ProjectionReceipt",
++    "ProjectionValidationError",
++    "ProjectorBusy",
++    "ShrinkGuardError",
++    "StalePublicationError",
++]
++
++# manifest.json is activated last and verified by canonical equality, so it is
++# not part of its own artifact hash set.
++ARTIFACT_NAMES = (
++    "graph.json",
++    "GRAPH_REPORT.md",
++    "analysis.json",
++    "labels.json",
++    "signatures.json",
++    "graph.html",
++    "manifest.json",
++)
++HASHED_ARTIFACTS = ARTIFACT_NAMES[:-1]
++
++_MANIFEST_VERSION = 1
++
++
++class ProjectionError(RuntimeError):
++    """Base class for projection contract violations."""
++
++
++class ProjectorBusy(ProjectionError):
++    """Another projector holds this corpus root's rebuild lock."""
++
++
++class StalePublicationError(ProjectionError):
++    """An older knowledge watermark tried to replace a newer one."""
++
++
++class ShrinkGuardError(ProjectionError):
++    """The new generation would silently drop nodes relative to the active one."""
++
++
++class ProjectionValidationError(ProjectionError):
++    """The extraction or the built generation failed a validation gate."""
++
++
++class ProjectionReceipt(BaseModel):
++    """The published projection identity (spec section 7.4)."""
++
++    model_config = ConfigDict(frozen=True)
++
++    projection_version: str
++    source_knowledge_high_watermark: int
++    content_hash: str
++    generation_dir: str
++    activated: bool
++    node_count: int
++    edge_count: int
++    repaired: bool = False
++
++
++def _sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def _now_iso() -> str:
++    return datetime.now(UTC).isoformat()
++
++
++class FragmentCache:
++    """Content-hash fragment cache; one process per root, portable across roots.
++
++    Keys are ``sha256(relative path + content hash)`` inside a namespace pinned
++    to the fragment-generator version: mtime never participates (row 4), a
++    generator bump is a full re-derivation (row 5), the cache directory can be
++    moved between absolute roots and still hit (row 8), and ``prune`` bounds
++    the entry count by the live document set (row 9).
++    """
++
++    def __init__(self, cache_root: str | Path, *, namespace: str | None = None) -> None:
++        from soul_knowledge.fragment_generator import FRAGMENT_GENERATOR_VERSION
++
++        self._namespace = namespace or f"fragment-generator-{FRAGMENT_GENERATOR_VERSION}"
++        self._dir = Path(cache_root) / self._namespace
++
++    @property
++    def namespace(self) -> str:
++        return self._namespace
++
++    def key_for(self, rel_path: str, content: bytes) -> str:
++        digest = hashlib.sha256(content).hexdigest()
++        return _sha256(f"soul-fragment\0{rel_path}\0{digest}".encode())
++
++    def get(self, key: str) -> dict[str, Any] | None:
++        path = self._dir / f"{key}.json"
++        try:
++            return json.loads(path.read_text(encoding="utf-8"))
++        except OSError, json.JSONDecodeError:
++            return None
++
++    def put(self, key: str, fragment: Mapping[str, Any]) -> None:
++        self._dir.mkdir(parents=True, exist_ok=True)
++        tmp = self._dir / f"{key}.json.tmp-{os.getpid()}"
++        with open(tmp, "w", encoding="utf-8") as handle:
++            handle.write(canonical_json(fragment))
++            handle.flush()
++            os.fsync(handle.fileno())
++        os.replace(tmp, self._dir / f"{key}.json")
++
++    def prune(self, live_keys: list[str]) -> int:
++        """Drop every entry outside *live_keys*; returns the number removed."""
++        live = set(live_keys)
++        removed = 0
++        if not self._dir.is_dir():
++            return 0
++        for path in sorted(self._dir.glob("*.json")):
++            if path.stem not in live:
++                path.unlink()
++                removed += 1
++        return removed
++
++    def entries(self) -> list[str]:
++        if not self._dir.is_dir():
++            return []
++        return sorted(path.stem for path in self._dir.glob("*.json"))
++
++
++class GraphProjector:
++    """The single serialized projector for one corpus root."""
++
++    def __init__(
++        self,
++        store: EventStore,
++        *,
++        output_root: str | Path,
++        adapter: GraphifyAdapter | None = None,
++        validator: ReadModelValidator | None = None,
++        cache: FragmentCache | None = None,
++        corpus_label: str = "soul-corpus",
++        allow_shrink: bool = False,
++    ) -> None:
++        self._store = store
++        self._output_root = Path(output_root)
++        self._adapter = adapter if adapter is not None else GraphifyAdapter()
++        self._validator = (
++            validator
++            if validator is not None
++            else ReadModelValidator(extra_forbidden_roots=(str(self._output_root.resolve()),))
++        )
++        self._cache = cache
++        self._corpus_label = corpus_label
++        self._allow_shrink = allow_shrink
++
++    # ------------------------------------------------------------------ lock
++
++    @contextmanager
++    def hold_lock(self) -> Iterator[None]:
++        """The single-writer rebuild lock (flock; released on process death).
++
++        A competing projector raises :class:`ProjectorBusy` instead of
++        interleaving a publication; work committed while the lock is held is
++        drained by the next rebuild (matrix row 13).
++        """
++        self._output_root.mkdir(parents=True, exist_ok=True)
++        (self._output_root / "generations").mkdir(exist_ok=True)
++        fd = os.open(self._output_root / "projector.lock", os.O_CREAT | os.O_RDWR, 0o644)
++        try:
++            if fcntl is not None:
++                try:
++                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
++                except OSError as error:
++                    raise ProjectorBusy("another projector holds the rebuild lock for this corpus root") from error
++            try:
++                yield
++            finally:
++                if fcntl is not None:
++                    fcntl.flock(fd, fcntl.LOCK_UN)
++        finally:
++            os.close(fd)
++
++    # ----------------------------------------------------------------- replay
++
++    def _knowledge_events(self, upto_knowledge_seq: int) -> list[Event]:
++        with self._store.read() as conn:
++            rows = conn.execute(
++                "SELECT payload_json FROM event_log WHERE kind = 'domain' AND knowledge_affecting = 1 "
++                "AND knowledge_seq IS NOT NULL AND knowledge_seq <= ? ORDER BY event_seq",
++                (upto_knowledge_seq,),
++            ).fetchall()
++        return [Event.model_validate(json.loads(str(row["payload_json"]))) for row in rows]
++
++    def _extraction(self, events: list[Event]) -> dict[str, Any]:
++        nodes: dict[str, Node] = {}
++        versions: dict[str, int] = {}
++        relations = []
++        for event in events:
++            if event.kind is EventKind.NODE_UPSERT and event.node is not None:
++                versions[event.node_id] = versions.get(event.node_id, 0) + 1
++                nodes[event.node_id] = event.node
++            elif event.kind is EventKind.NODE_RETIRE:
++                nodes.pop(event.node_id, None)
++                versions.pop(event.node_id, None)
++            elif event.kind is EventKind.RELATION_ADD and event.relation is not None:
++                relations.append(event.relation)
++
++        node_dicts: dict[str, dict[str, Any]] = {}
++        for node_id in sorted(nodes):
++            node = nodes[node_id]
++            source_file = str(
++                node.payload.get("source_file") or (node.provenance[-1] if node.provenance else "soul://store")
++            )
++            node_dicts[node_id] = {
++                "id": node.node_id,
++                "label": node.summary or node.node_id,
++                "file_type": "document",
++                "source_file": source_file,
++                "_origin": "semantic",
++                "domain": node.domain.value,
++                "kind": node.kind.value,
++                "lifecycle_status": node.lifecycle_status.value,
++                "version": versions.get(node_id, node.version),
++                "source_version_id": node.source_version_id,
++                "provenance": list(node.provenance),
++                "context_tags": list(node.context_tags),
++                "scores": node.scores.quantized(),
++                "confidence": str(quantize_score(node.scores.confidence)),
++                "professional_level": node.professional_level,
++            }
++
++        edges: list[dict[str, Any]] = []
++        seen: set[tuple[str, str, str]] = set()
++
++        def _edge(source: str, target: str, relation_kind: str) -> None:
++            key = (source, target, relation_kind)
++            if key in seen or source not in node_dicts or target not in node_dicts:
++                return
++            seen.add(key)
++            confidence = CONFIDENCE_BY_RELATION.get(RelationKind(relation_kind), "EXTRACTED")
++            edges.append(
++                {
++                    "source": source,
++                    "target": target,
++                    "relation": relation_kind,
++                    "confidence": confidence,
++                    "confidence_score": CONFIDENCE_SCORE[confidence],
++                    "weight": 1.0,
++                    "source_file": node_dicts[source]["source_file"],
++                }
++            )
++
++        for node_id in sorted(nodes):
++            parent_id = nodes[node_id].parent_id
++            if parent_id is not None:
++                _edge(parent_id, node_id, "parent_of")
++        for relation in relations:
++            _edge(relation.source_node_id, relation.target_node_id, relation.kind.value)
++
++        return {"nodes": list(node_dicts.values()), "edges": edges, "hyperedges": []}
++
++    # ----------------------------------------------------------------- build
++
++    def _build_generation(
++        self,
++        extraction: dict[str, Any],
++        watermark: int,
++        *,
++        allow_shrink: bool,
++    ) -> tuple[Path, dict[str, Any], int, int]:
++        errors = self._adapter.validate_extraction_strict(extraction)
++        if errors:
++            raise ProjectionValidationError("extraction failed the build gate: " + "; ".join(errors))
++
++        node_count = len(extraction["nodes"])
++        if not allow_shrink:
++            active = self.active_manifest()
++            if active is not None and node_count < int(active["node_count"]):
++                raise ShrinkGuardError(
++                    f"refusing to publish {node_count} nodes over the active generation's "
++                    f"{active['node_count']} without an explicit allow_shrink"
++                )
++
++        graph = self._adapter.build_graph(extraction)
++        communities = self._adapter.partition(graph)
++        signatures = self._adapter.community_signatures(communities)
++        member_sig = {member: sig for sig, members in signatures.items() for member in members}
++        cohesion = self._adapter.cohesion_by_signature(graph, communities)
++        god_nodes = self._adapter.god_nodes(graph)
++
++        node_list: list[dict[str, Any]] = []
++        for node_id, attrs in graph.nodes(data=True):
++            item = {"id": node_id, **dict(attrs)}
++            sig = member_sig.get(str(node_id))
++            if sig is not None:
++                item["community_sig"] = sig
++            node_list.append(item)
++        link_list = [dict(edge) for edge in extraction["edges"]]
++
++        graph_data = {
++            "directed": True,
++            "multigraph": False,
++            "graph": {
++                "schema_version": 1,
++                "generator": "soul-knowledge",
++                "partitioner": GRAPHIFY_PARTITIONER["name"],
++            },
++            "nodes": sorted(node_list, key=canonical_json),
++            "links": sorted(link_list, key=canonical_json),
++            "hyperedges": [],
++        }
++        artifacts: dict[str, bytes] = {"graph.json": (canonical_json(graph_data) + "\n").encode("utf-8")}
++
++        confidences = [str(link["confidence"]) for link in link_list]
++        report_lines = [
++            "# SOUL Knowledge Graph Report",
++            "",
++            f"corpus: {self._corpus_label}",
++            f"nodes: {len(node_list)}",
++            f"edges: {len(link_list)}",
++            f"communities: {len(signatures)}",
++            "confidence: "
++            + " ".join(f"{name}={confidences.count(name)}" for name in ("EXTRACTED", "INFERRED", "AMBIGUOUS")),
++            "",
++            "## Communities",
++            *(f"- {sig}: {len(members)} nodes" for sig, members in sorted(signatures.items())),
++            "",
++            "## God Nodes",
++            *(f"- {node['id']} (degree {node['degree']})" for node in god_nodes),
++            "",
++        ]
++        artifacts["GRAPH_REPORT.md"] = "\n".join(report_lines).encode("utf-8")
++        artifacts["analysis.json"] = (
++            canonical_json(
++                {
++                    "counts": {
++                        "nodes": len(node_list),
++                        "edges": len(link_list),
++                        "communities": len(signatures),
++                    },
++                    "god_nodes": god_nodes,
++                    "structural_diagnostics": {
++                        "cohesion_by_community_sig": cohesion,
++                        "note": "Structural diagnostic only; never a knowledge-quality score (spec section 9).",
++                    },
++                }
++            )
++            + "\n"
++        ).encode("utf-8")
++        artifacts["labels.json"] = (canonical_json({sig: "UNREVIEWED" for sig in sorted(signatures)}) + "\n").encode(
++            "utf-8"
++        )
++        artifacts["signatures.json"] = (canonical_json(dict(sorted(signatures.items()))) + "\n").encode("utf-8")
++
++        artifact_hashes = {name: _sha256(data) for name, data in artifacts.items()}
++        graph_content_hash = artifact_hashes["graph.json"]
++        content_hash = _sha256(
++            canonical_json(
++                {
++                    "adapter_version": ADAPTER_VERSION,
++                    "artifacts": artifact_hashes,
++                    "fragment_fingerprint": self._adapter.fragment_fingerprint,
++                    "generator_version": self._adapter.generator_version,
++                    "hub_policy": PINNED_HUB_POLICY,
++                    "partitioner": GRAPHIFY_PARTITIONER,
++                    "schema_version": 1,
++                    "source_knowledge_high_watermark": watermark,
++                }
++            ).encode("utf-8")
++        )
++        projection_version = f"gen-{content_hash[:24]}"
++
++        # graph.html is a derived, generation-keyed view; it embeds the
++        # projection version, so it is hashed into the manifest but is not part
++        # of the content identity (matrix row 35: never a source of truth).
++        html = (
++            '<!doctype html>\n<html><head><meta charset="utf-8"><title>SOUL Knowledge Graph</title></head>'
++            "<body>\n"
++            f"<h1>SOUL Knowledge Graph</h1>\n<p>projection: {projection_version}</p>\n"
++            f"<p>nodes: {len(node_list)} edges: {len(link_list)} communities: {len(signatures)}</p>\n"
++            f'<script type="application/json" id="graph">\n{json.dumps(graph_data, sort_keys=True)}\n</script>\n'
++            "</body></html>\n"
++        )
++        artifacts["graph.html"] = html.encode("utf-8")
++        artifact_hashes["graph.html"] = _sha256(artifacts["graph.html"])
++
++        manifest: dict[str, Any] = {
++            "manifest_version": _MANIFEST_VERSION,
++            "projection_version": projection_version,
++            "content_hash": content_hash,
++            "source_knowledge_high_watermark": watermark,
++            "schema_version": 1,
++            "accepted_schema_versions": sorted(self._validator.accepted_schema_versions),
++            "partitioner": GRAPHIFY_PARTITIONER,
++            "hub_policy": PINNED_HUB_POLICY,
++            "generator_version": self._adapter.generator_version,
++            "adapter_version": ADAPTER_VERSION,
++            "fragment_fingerprint": self._adapter.fragment_fingerprint,
++            "cache_namespace": self._cache.namespace if self._cache is not None else None,
++            "graph_content_hash": graph_content_hash,
++            "artifacts": artifact_hashes,
++            "node_count": len(node_list),
++            "edge_count": len(link_list),
++            "multigraph": False,
++        }
++        artifacts["manifest.json"] = (canonical_json(manifest) + "\n").encode("utf-8")
++
++        generation_dir = self._output_root / "generations" / content_hash
++        generation_dir.mkdir(parents=True, exist_ok=True)
++        for name in ARTIFACT_NAMES:
++            self._write_if_changed(generation_dir / name, artifacts[name])
++        dir_fd = os.open(generation_dir, os.O_RDONLY)
++        try:
++            os.fsync(dir_fd)
++        finally:
++            os.close(dir_fd)
++        return generation_dir, manifest, len(node_list), len(link_list)
++
++    @staticmethod
++    def _write_if_changed(path: Path, data: bytes) -> bool:
++        """Idempotent atomic write: unchanged bytes keep inode and mtime (row 24)."""
++        try:
++            if path.read_bytes() == data:
++                return False
++        except OSError:
++            pass
++        tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}")
++        with open(tmp, "wb") as handle:
++            handle.write(data)
++            handle.flush()
++            os.fsync(handle.fileno())
++        os.replace(tmp, path)
++        return True
++
++    # ------------------------------------------------------------- activation
++
++    def rebuild(
++        self,
++        *,
++        upto_knowledge_seq: int | None = None,
++        allow_shrink: bool | None = None,
++        activate: bool = True,
++    ) -> ProjectionReceipt:
++        """Replay, build, validate and (by default) activate a generation."""
++        with self.hold_lock():
++            watermark = self._store.knowledge_high_watermark() if upto_knowledge_seq is None else upto_knowledge_seq
++            extraction = self._extraction(self._knowledge_events(watermark))
++            generation_dir, manifest, node_count, edge_count = self._build_generation(
++                extraction,
++                watermark,
++                allow_shrink=self._allow_shrink if allow_shrink is None else allow_shrink,
++            )
++            report = self._validator.validate(generation_dir, manifest)
++            if not report.ok:
++                raise ProjectionValidationError(
++                    "generation failed the read-model validator: " + "; ".join(report.errors)
++                )
++            if activate:
++                self._activate(manifest, generation_dir)
++            return ProjectionReceipt(
++                projection_version=str(manifest["projection_version"]),
++                source_knowledge_high_watermark=watermark,
++                content_hash=str(manifest["content_hash"]),
++                generation_dir=str(generation_dir),
++                activated=activate,
++                node_count=node_count,
++                edge_count=edge_count,
++            )
++
++    def _activate(self, manifest: Mapping[str, Any], generation_dir: Path) -> None:
++        """CAS the store pointers, then atomically swap ``CURRENT`` (fsynced).
++
++        The store transaction rejects an older knowledge watermark, so
++        out-of-order publication is impossible; the pointer swap is idempotent
++        and happens only after the CAS committed.
++        """
++        watermark = int(manifest["source_knowledge_high_watermark"])
++        with self._store.transaction() as conn:
++            row = conn.execute("SELECT value FROM system_state WHERE key = 'active_projection_watermark'").fetchone()
++            current = int(str(row["value"])) if row is not None else -1
++            if watermark < current:
++                raise StalePublicationError(f"knowledge watermark {watermark} cannot replace the active {current}")
++            for key, value in (
++                ("active_projection_version", str(manifest["projection_version"])),
++                ("active_projection_watermark", str(watermark)),
++            ):
++                conn.execute(
++                    "INSERT INTO system_state (key, value, updated_at) VALUES (?, ?, ?) "
++                    "ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
++                    (key, value, _now_iso()),
++                )
++        pointer = self._output_root / "CURRENT"
++        desired = generation_dir.name + "\n"
++        try:
++            if pointer.read_text(encoding="utf-8") == desired:
++                return
++        except OSError:
++            pass
++        tmp = self._output_root / f"CURRENT.tmp-{os.getpid()}"
++        with open(tmp, "w", encoding="utf-8") as handle:
++            handle.write(desired)
++            handle.flush()
++            os.fsync(handle.fileno())
++        os.replace(tmp, pointer)
++        dir_fd = os.open(self._output_root, os.O_RDONLY)
++        try:
++            os.fsync(dir_fd)
++        finally:
++            os.close(dir_fd)
++
++    # ----------------------------------------------------------------- status
++
++    def active_generation_dir(self) -> Path | None:
++        pointer = self._output_root / "CURRENT"
++        try:
++            name = pointer.read_text(encoding="utf-8").strip()
++        except OSError:
++            return None
++        if not name or len(name) != 64 or any(char not in "0123456789abcdef" for char in name):
++            return None
++        generation = self._output_root / "generations" / name
++        return generation if generation.is_dir() else None
++
++    def active_manifest(self) -> dict[str, Any] | None:
++        generation = self.active_generation_dir()
++        if generation is None:
++            return None
++        try:
++            manifest = json.loads((generation / "manifest.json").read_text(encoding="utf-8"))
++        except OSError, json.JSONDecodeError:
++            return None
++        return manifest if isinstance(manifest, dict) else None
++
++    def repair_if_stale(self) -> ProjectionReceipt:
++        """Repair a stale or torn publication; a no-op when already current.
++
++        Stale means: no readable active manifest, the active manifest's
++        knowledge watermark differs from the store's, the store's projection
++        pointer disagrees with the manifest, or the generation no longer
++        passes the read-model validator. This is the
++        ``AuditLog.recover_incomplete(projection_repair=...)`` hook.
++        """
++        with self.hold_lock():
++            store_watermark = self._store.knowledge_high_watermark()
++            manifest = self.active_manifest()
++            stale = manifest is None
++            if manifest is not None:
++                if int(manifest.get("source_knowledge_high_watermark", -1)) != store_watermark:
++                    stale = True
++                elif manifest.get("projection_version") != self._store.projection_version():
++                    stale = True
++                else:
++                    generation = self.active_generation_dir()
++                    assert generation is not None  # manifest implies a directory
++                    if not self._validator.validate(generation, manifest).ok:
++                        stale = True
++            if not stale and manifest is not None:
++                generation = self.active_generation_dir()
++                assert generation is not None
++                return ProjectionReceipt(
++                    projection_version=str(manifest["projection_version"]),
++                    source_knowledge_high_watermark=store_watermark,
++                    content_hash=str(manifest["content_hash"]),
++                    generation_dir=str(generation),
++                    activated=False,
++                    node_count=int(manifest["node_count"]),
++                    edge_count=int(manifest["edge_count"]),
++                    repaired=False,
++                )
++        receipt = self.rebuild()
++        return receipt.model_copy(update={"repaired": True})
+diff --git a/src/soul_knowledge/read_model_validator.py b/src/soul_knowledge/read_model_validator.py
+new file mode 100644
+index 0000000..d7cf8e6
+--- /dev/null
++++ b/src/soul_knowledge/read_model_validator.py
+@@ -0,0 +1,252 @@
++"""Product read-model validator: fail closed on a published generation.
++
++Task 3 of ``docs/superpowers/plans/2026-10-24-superpower-knowledge-soul.md``;
++spec section 13.5 and matrix adapter A4 (rows 15, 21, 22, 33, 34, 39).
++
++Graphify's own validators check *extraction* payloads and tolerate unknown
++top-level keys, dangling endpoints and unversioned schemas. The product read
++model cannot: a published generation is validated as a whole — manifest hash
++agreement, unknown schema versions fail closed, unknown top-level keys fail,
++endpoints must resolve, file types and confidences stay inside the Graphify
++vocabularies, junk nodes (blank labels, path-shaped ids, unsanitized
++rationale/concept tiers, missing provenance) fail, no absolute checkout path
++or secret-shaped string may appear in any artifact, and the graph must load
++through the pinned Graphify loader with direction and confidence restored.
++"""
++
++from __future__ import annotations
++
++import json
++import re
++from collections.abc import Mapping
++from pathlib import Path, PurePosixPath
++from typing import Any
++
++from graphify.validate import VALID_CONFIDENCES, VALID_FILE_TYPES, validate_extraction
++from pydantic import BaseModel, ConfigDict, Field
++
++from soul_knowledge.domain import canonical_json
++from soul_knowledge.graphify_adapter import ACCEPTED_SCHEMA_VERSIONS, GraphifyAdapter
++
++__all__ = ["HASHED_ARTIFACTS", "REQUIRED_MANIFEST_KEYS", "ReadModelValidator", "ValidationReport"]
++
++HASHED_ARTIFACTS = ("graph.json", "GRAPH_REPORT.md", "analysis.json", "labels.json", "signatures.json", "graph.html")
++
++REQUIRED_MANIFEST_KEYS = frozenset(
++    {
++        "manifest_version",
++        "projection_version",
++        "content_hash",
++        "source_knowledge_high_watermark",
++        "schema_version",
++        "partitioner",
++        "artifacts",
++        "graph_content_hash",
++        "node_count",
++        "edge_count",
++        "multigraph",
++    }
++)
++
++_ALLOWED_GRAPH_KEYS = frozenset({"directed", "multigraph", "graph", "nodes", "links", "hyperedges"})
++_REQUIRED_GRAPH_KEYS = frozenset({"directed", "multigraph", "graph", "nodes", "links"})
++
++_ID_RE = re.compile(r"^[\w.:-]+$", re.UNICODE)
++# An absolute POSIX path of 3+ segments that is not part of a URI (the char
++# before the leading slash must not be a scheme/authority character).
++_ABS_PATH_RE = re.compile(r"(?<![\w@:+/.-])/(?:[\w@.+-]+/){2,}[\w@.+-]+")
++_DRIVE_RE = re.compile(r"(?<![\w@:+/.-])[A-Za-z]:[\\/]")
++_SECRET_RES = (
++    re.compile(r"sk-[A-Za-z0-9_\-]{16,}"),
++    re.compile(r"AKIA[0-9A-Z]{16}"),
++    re.compile(r"ghp_[A-Za-z0-9]{20,}"),
++    re.compile(r"xox[bap]-[A-Za-z0-9\-]{10,}"),
++    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
++    re.compile(r"(?i)(?:api[_-]?key|secret|password)\s*[:=]\s*[\"']?[A-Za-z0-9_\-]{16,}"),
++)
++
++
++class ValidationReport(BaseModel):
++    """The fail-closed verdict for one generation directory."""
++
++    model_config = ConfigDict(frozen=True)
++
++    ok: bool
++    errors: tuple[str, ...] = Field(default_factory=tuple)
++    node_count: int = 0
++    edge_count: int = 0
++
++
++class ReadModelValidator:
++    """Validates a published generation directory against its manifest."""
++
++    def __init__(
++        self,
++        *,
++        accepted_schema_versions: frozenset[int] = ACCEPTED_SCHEMA_VERSIONS,
++        extra_forbidden_roots: tuple[str, ...] = (),
++        adapter: GraphifyAdapter | None = None,
++    ) -> None:
++        self._accepted_schema_versions = frozenset(accepted_schema_versions)
++        self._forbidden_roots = tuple(root for root in extra_forbidden_roots if root)
++        self._adapter = adapter if adapter is not None else GraphifyAdapter()
++
++    @property
++    def accepted_schema_versions(self) -> frozenset[int]:
++        return self._accepted_schema_versions
++
++    def validate(self, generation_dir: Path, manifest: Mapping[str, Any]) -> ValidationReport:
++        """Fail closed on any contract violation in *generation_dir*.
++
++        Raises ``FileNotFoundError`` if the directory does not exist; every
++        other violation is collected into the report.
++        """
++        generation_dir = Path(generation_dir)
++        if not generation_dir.is_dir():
++            raise FileNotFoundError(f"generation directory {generation_dir} does not exist")
++        errors: list[str] = []
++
++        # --------------------------------------------------- manifest binding
++        missing_keys = sorted(REQUIRED_MANIFEST_KEYS - set(manifest))
++        if missing_keys:
++            errors.append(f"manifest is missing required keys: {', '.join(missing_keys)}")
++        manifest_path = generation_dir / "manifest.json"
++        try:
++            on_disk = manifest_path.read_bytes()
++        except OSError:
++            errors.append("manifest.json is missing from the generation directory")
++        else:
++            if on_disk != (canonical_json(dict(manifest)) + "\n").encode("utf-8"):
++                errors.append("manifest.json on disk does not match the supplied manifest")
++
++        artifacts = manifest.get("artifacts")
++        if not isinstance(artifacts, Mapping) or set(artifacts) != set(HASHED_ARTIFACTS):
++            errors.append(f"manifest artifacts must be exactly {sorted(HASHED_ARTIFACTS)}")
++            artifacts = {}
++        for name in HASHED_ARTIFACTS:
++            path = generation_dir / name
++            if not path.is_file():
++                errors.append(f"missing artifact {name}")
++                continue
++            import hashlib
++
++            actual = hashlib.sha256(path.read_bytes()).hexdigest()
++            if artifacts.get(name) != actual:
++                errors.append(f"hash mismatch for artifact {name}")
++
++        # ------------------------------------------------------- graph schema
++        node_count, edge_count = 0, 0
++        graph_path = generation_dir / "graph.json"
++        graph: dict[str, Any] | None = None
++        if graph_path.is_file():
++            try:
++                parsed = json.loads(graph_path.read_text(encoding="utf-8"))
++            except json.JSONDecodeError as error:
++                errors.append(f"graph.json is not valid JSON: {error}")
++            else:
++                if not isinstance(parsed, dict):
++                    errors.append("graph.json must be a JSON object")
++                else:
++                    graph = parsed
++
++        if graph is not None:
++            unknown = sorted(set(graph) - _ALLOWED_GRAPH_KEYS)
++            if unknown:
++                errors.append(f"graph.json carries unknown top-level keys: {', '.join(unknown)}")
++            missing = sorted(_REQUIRED_GRAPH_KEYS - set(graph))
++            if missing:
++                errors.append(f"graph.json is missing required keys: {', '.join(missing)}")
++            raw_meta: Any = graph.get("graph")
++            graph_meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
++            schema_version = graph_meta.get("schema_version")
++            if schema_version not in self._accepted_schema_versions:
++                errors.append(
++                    f"unknown schema version {schema_version!r}; accepted: {sorted(self._accepted_schema_versions)}"
++                )
++            if graph.get("multigraph") is not False:
++                errors.append("the knowledge graph is an explicit simple-graph decision: multigraph must be false")
++
++            raw_nodes: Any = graph.get("nodes")
++            raw_links: Any = graph.get("links")
++            nodes: list[Any] = raw_nodes if isinstance(raw_nodes, list) else []
++            links: list[Any] = raw_links if isinstance(raw_links, list) else []
++            node_count, edge_count = len(nodes), len(links)
++
++            for error in validate_extraction(graph):
++                errors.append(f"extraction schema: {error}")
++            for node in nodes:
++                if isinstance(node, dict):
++                    errors.extend(self._junk_node_reasons(node))
++            for index, link in enumerate(links):
++                if not isinstance(link, dict):
++                    continue
++                confidence = link.get("confidence")
++                if confidence not in VALID_CONFIDENCES:
++                    errors.append(f"link {index} has invalid confidence {confidence!r}")
++                if "confidence_score" not in link:
++                    errors.append(f"link {index} is missing confidence_score")
++                for endpoint in ("source", "target"):
++                    value = link.get(endpoint)
++                    if isinstance(value, str) and PurePosixPath(value).is_absolute():
++                        errors.append(f"link {index} {endpoint} is an absolute path")
++            for node in nodes:
++                if isinstance(node, dict):
++                    source_file = node.get("source_file")
++                    if isinstance(source_file, str) and (
++                        PurePosixPath(source_file).is_absolute() or _DRIVE_RE.search(source_file)
++                    ):
++                        errors.append(f"node {node.get('id')!r} has an absolute source_file {source_file!r}")
++
++            # Load through the pinned loader: direction and confidence backfill
++            # must survive the round trip (matrix row 34).
++            try:
++                loaded = self._adapter.load_graph(graph_path)
++            except Exception as error:  # noqa: BLE001 - any loader failure fails closed
++                errors.append(f"the pinned Graphify loader rejects graph.json: {error}")
++            else:
++                if not loaded.is_directed():
++                    errors.append("the pinned loader did not restore a directed graph")
++                if loaded.number_of_nodes() != len(nodes):
++                    errors.append("the pinned loader lost nodes on the round trip")
++                if loaded.number_of_edges() > len(links):
++                    errors.append("the pinned loader produced more edges than graph.json declares")
++
++        # ------------------------------------- portable headers and secrets
++        for name in HASHED_ARTIFACTS:
++            path = generation_dir / name
++            if not path.is_file():
++                continue
++            text = path.read_text(encoding="utf-8", errors="replace")
++            for root in self._forbidden_roots:
++                if root in text:
++                    errors.append(f"artifact {name} leaks the absolute checkout path {root!r}")
++            match = _ABS_PATH_RE.search(text)
++            if match is not None:
++                errors.append(f"artifact {name} contains an absolute path {match.group(0)!r}")
++            for pattern in _SECRET_RES:
++                secret = pattern.search(text)
++                if secret is not None:
++                    errors.append(f"artifact {name} contains a secret-shaped string {secret.group(0)[:8]}…")
++                    break
++
++        return ValidationReport(ok=not errors, errors=tuple(errors), node_count=node_count, edge_count=edge_count)
++
++    def _junk_node_reasons(self, node: Mapping[str, Any]) -> list[str]:
++        """The product junk-node classifier (matrix row 21)."""
++        reasons: list[str] = []
++        node_id = node.get("id")
++        if not isinstance(node_id, str) or not node_id:
++            reasons.append("junk node with a missing or non-string id")
++        elif "/" in node_id or "\\" in node_id or ".." in node_id or not _ID_RE.fullmatch(node_id):
++            reasons.append(f"junk node {node_id!r}: id is path-shaped or outside the semantic id charset")
++        label = node.get("label")
++        if not isinstance(label, str) or not label.strip():
++            reasons.append(f"junk node {node_id!r}: blank label")
++        file_type = node.get("file_type")
++        if file_type not in VALID_FILE_TYPES:
++            reasons.append(f"junk node {node_id!r}: invalid file_type {file_type!r}")
++        elif file_type in {"rationale", "concept"}:
++            reasons.append(f"junk node {node_id!r}: unsanitized {file_type} tier")
++        if not node.get("source_version_id"):
++            reasons.append(f"junk node {node_id!r}: missing source_version_id provenance")
++        return reasons
+diff --git a/src/soul_knowledge/source_watcher.py b/src/soul_knowledge/source_watcher.py
+new file mode 100644
+index 0000000..2172197
+--- /dev/null
++++ b/src/soul_knowledge/source_watcher.py
+@@ -0,0 +1,120 @@
++"""Deterministic doc-change watcher (matrix adapter A2, rows 11-12).
++
++Stock Graphify's watch mode only sets a ``needs_update`` flag for document
++changes. The product watcher instead detects content-hash changes against a
++persisted, root-anchored snapshot and *runs the deterministic update
++pipeline* (re-import + rebuild) through the ``on_change`` callback — there is
++no flag-only path.
++
++Detection is content-hashed, never stat-based: an mtime-only touch produces
++no change. The snapshot is anchored to the resolved root; a snapshot written
++for another root fails closed.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import os
++from collections.abc import Callable
++from enum import StrEnum
++from pathlib import Path
++
++from pydantic import BaseModel, ConfigDict
++
++__all__ = ["ChangeKind", "SourceChange", "SourceWatcher", "WatcherStateError"]
++
++
++class ChangeKind(StrEnum):
++    ADDED = "added"
++    CHANGED = "changed"
++    REMOVED = "removed"
++
++
++class SourceChange(BaseModel):
++    """One deterministic content-hash change under the watched root."""
++
++    model_config = ConfigDict(frozen=True)
++
++    path: str
++    kind: ChangeKind
++    content_sha256: str
++
++
++class WatcherStateError(RuntimeError):
++    """The watcher snapshot is missing, unreadable or anchored elsewhere."""
++
++
++class SourceWatcher:
++    """Polls a corpus root for content-hash changes and drives updates."""
++
++    def __init__(
++        self,
++        root: str | Path,
++        *,
++        state_path: str | Path | None = None,
++        patterns: tuple[str, ...] = (".md",),
++        on_change: Callable[[list[SourceChange]], object] | None = None,
++    ) -> None:
++        self._root = Path(root).resolve()
++        self._state_path = Path(state_path) if state_path is not None else self._root / ".soul-watch.json"
++        self._patterns = patterns
++        self._on_change = on_change
++
++    def snapshot(self) -> dict[str, str]:
++        """The current content-hash snapshot (relative path -> sha256)."""
++        current: dict[str, str] = {}
++        for path in sorted(self._root.rglob("*"), key=lambda item: item.as_posix()):
++            if not file_is_candidate(path, self._patterns):
++                continue
++            relative = path.relative_to(self._root).as_posix()
++            current[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
++        return current
++
++    def poll(self) -> list[SourceChange]:
++        """Diff the filesystem against the snapshot; run the update pipeline.
++
++        Returns the changes in path order. When anything changed, the new
++        snapshot is persisted atomically *before* ``on_change`` runs, so a
++        crash during the update replays from a truthful baseline.
++        """
++        current = self.snapshot()
++        previous: dict[str, str] = {}
++        if self._state_path.exists():
++            try:
++                stored = json.loads(self._state_path.read_text(encoding="utf-8"))
++            except (OSError, json.JSONDecodeError) as error:
++                raise WatcherStateError(f"unreadable watcher state {self._state_path}: {error}") from error
++            if stored.get("root") != str(self._root):
++                raise WatcherStateError(f"watcher state is anchored to {stored.get('root')!r}, not {str(self._root)!r}")
++            previous = {str(key): str(value) for key, value in dict(stored.get("files", {})).items()}
++
++        changes: list[SourceChange] = []
++        for relative in sorted(set(previous) | set(current)):
++            old, new = previous.get(relative), current.get(relative)
++            if old is None and new is not None:
++                changes.append(SourceChange(path=relative, kind=ChangeKind.ADDED, content_sha256=new))
++            elif new is None and old is not None:
++                changes.append(SourceChange(path=relative, kind=ChangeKind.REMOVED, content_sha256=old))
++            elif old != new and new is not None:
++                changes.append(SourceChange(path=relative, kind=ChangeKind.CHANGED, content_sha256=new))
++
++        if changes:
++            self._persist(current)
++            if self._on_change is not None:
++                self._on_change(changes)
++        return changes
++
++    def _persist(self, files: dict[str, str]) -> None:
++        self._state_path.parent.mkdir(parents=True, exist_ok=True)
++        tmp = self._state_path.with_name(f"{self._state_path.name}.tmp-{os.getpid()}")
++        with open(tmp, "w", encoding="utf-8") as handle:
++            handle.write(json.dumps({"root": str(self._root), "files": files}, sort_keys=True) + "\n")
++            handle.flush()
++            os.fsync(handle.fileno())
++        os.replace(tmp, self._state_path)
++
++
++def file_is_candidate(path: Path, patterns: tuple[str, ...]) -> bool:
++    """A watched file: a regular file whose suffix is in *patterns*."""
++    return path.is_file() and path.suffix in patterns
+diff --git a/tests/test_fragment_generator.py b/tests/test_fragment_generator.py
+new file mode 100644
+index 0000000..1e783f2
+--- /dev/null
++++ b/tests/test_fragment_generator.py
+@@ -0,0 +1,149 @@
++"""Contract tests for the deterministic fragment generator and Graphify schema parity.
++
++Task 3 of ``docs/superpowers/plans/2026-10-24-superpower-knowledge-soul.md``;
++matrix rows 1, 2, 3 and 16 (``docs/research/graphify-feature-matrix.md``).
++
++The generator replaces model-backed semantic extraction: it parses markdown
++structure deterministically and emits Graphify's node/edge schema with
++file-scoped ids. Every fragment passes Graphify's own
++``validate_semantic_fragment`` / ``sanitize_semantic_fragment`` /
++``validate_extraction`` before it may touch the graph.
++"""
++
++from __future__ import annotations
++
++import json
++import sys
++
++import pytest
++
++from soul_knowledge.fragment_generator import (
++    FRAGMENT_GENERATOR_VERSION,
++    PINNED_GRAMMARS,
++    FragmentGenerator,
++    file_scoped_id,
++)
++from soul_knowledge.graphify_adapter import ExtractionFragment, FragmentValidationError, GraphifyAdapter
++
++MARKDOWN = (
++    b"# Alpha Lessons\n"
++    b"\n"
++    b"## First Lesson\n"
++    b"\n"
++    b"Always roll the database back before retrying.\n"
++    b"\n"
++    b"## Second Lesson\n"
++    b"\n"
++    b"See [[beta]] and [[ghost]] for the counterexample.\n"
++)
++
++
++def test_pinned_grammar_set_imports() -> None:
++    """Row 1: exactly the markdown grammar is pinned and importable."""
++    assert PINNED_GRAMMARS == ("markdown",)
++    import importlib
++
++    module = importlib.import_module("graphify.extractors.markdown")
++    assert module is not None
++    # The generator itself pulls in no grammar extractor: it parses markdown
++    # structure directly and borrows only Graphify's id recipe.
++    import soul_knowledge.fragment_generator as generator_module
++
++    assert not any(name.startswith("graphify.extractors") for name in vars(generator_module))
++
++
++def test_markdown_structure_nodes() -> None:
++    """Row 2: markdown structure becomes a file node plus heading nodes."""
++    fragment = FragmentGenerator().generate(source_file="alpha.md", content=MARKDOWN)
++    file_id = file_scoped_id("alpha.md")
++    ids = [node["id"] for node in fragment.nodes]
++    assert ids[0] == file_id
++    first, second = f"{file_id}_first_lesson", f"{file_id}_second_lesson"
++    assert first in ids and second in ids
++    file_node = fragment.nodes[0]
++    assert file_node["label"] == "Alpha Lessons"
++    assert file_node["file_type"] == "document"
++    assert file_node["source_file"] == "alpha.md"
++    edges = {(edge["source"], edge["target"], edge["relation"]) for edge in fragment.edges}
++    assert (file_id, first, "contains") in edges
++    assert (file_id, second, "contains") in edges
++    # Wikilinks become file-scoped references edges (resolved by the importer).
++    assert (file_id, file_scoped_id("beta.md"), "references") in edges
++    assert (file_id, file_scoped_id("ghost.md"), "references") in edges
++    assert all(edge["confidence"] == "EXTRACTED" for edge in fragment.edges)
++
++
++def test_schema_parity_without_model_import() -> None:
++    """Row 3: fragments pass Graphify's own schema validators; no model module loads."""
++    from graphify.semantic_cleanup import validate_semantic_fragment
++    from graphify.validate import validate_extraction
++
++    adapter = GraphifyAdapter()
++    fragment = adapter.fragment_from_markdown(source_file="alpha.md", content=MARKDOWN)
++    assert isinstance(fragment, ExtractionFragment)
++    assert fragment.generator_version == FRAGMENT_GENERATOR_VERSION
++    payload = fragment.to_dict()
++    assert validate_semantic_fragment(payload) == []
++    real_errors = [error for error in validate_extraction(payload) if "does not match any node id" not in error]
++    assert real_errors == []
++    forbidden = [
++        name
++        for name in sys.modules
++        if name.split(".")[0] in {"openai", "anthropic", "tiktoken", "boto3", "transformers"}
++        or name.startswith("graphify.llm")
++    ]
++    assert forbidden == []
++
++
++def test_sanitizer_bounds_ids_and_sizes() -> None:
++    """Row 16: crafted ids are rejected and rationale-tier nodes are stripped."""
++    adapter = GraphifyAdapter()
++    base = {"label": "x", "file_type": "document", "source_file": "a.md"}
++    with pytest.raises(FragmentValidationError):
++        adapter.generate_fragment(nodes=[{**base, "id": "bad/id"}], edges=[])
++    with pytest.raises(FragmentValidationError):
++        adapter.generate_fragment(nodes=[{**base, "id": "x" * 300}], edges=[])
++    with pytest.raises(FragmentValidationError):
++        adapter.generate_fragment(nodes=[{**base, "id": ".."}], edges=[])
++    fragment = adapter.generate_fragment(
++        nodes=[
++            {**base, "id": "doc_a"},
++            {**base, "id": "note_1", "file_type": "rationale"},
++        ],
++        edges=[
++            {
++                "source": "doc_a",
++                "target": "note_1",
++                "relation": "contains",
++                "confidence": "EXTRACTED",
++                "source_file": "a.md",
++            }
++        ],
++    )
++    assert [node["id"] for node in fragment.nodes] == ["doc_a"]
++    assert fragment.edges == ()
++
++
++def test_generation_is_deterministic_and_ids_are_file_scoped() -> None:
++    generator = FragmentGenerator()
++    first = generator.generate(source_file="docs/Alpha Plan.md", content=MARKDOWN)
++    second = generator.generate(source_file="docs/Alpha Plan.md", content=MARKDOWN)
++    assert json.dumps(first.to_dict(), sort_keys=True) == json.dumps(second.to_dict(), sort_keys=True)
++    scoped = file_scoped_id("docs/Alpha Plan.md")
++    assert scoped == file_scoped_id("docs/Alpha Plan.md")
++    assert "/" not in scoped and "\\" not in scoped and ".." not in scoped
++    assert scoped != file_scoped_id("docs/Beta Plan.md")
++
++
++def test_crlf_and_lf_sources_produce_identical_fragments() -> None:
++    generator = FragmentGenerator()
++    lf = generator.generate(source_file="alpha.md", content=MARKDOWN)
++    crlf = generator.generate(source_file="alpha.md", content=MARKDOWN.replace(b"\n", b"\r\n"))
++    assert lf.to_dict() == crlf.to_dict()
++
++
++def test_truncation_is_stamped_partial() -> None:
++    truncated = FragmentGenerator(max_source_bytes=64).generate(source_file="big.md", content=MARKDOWN * 100)
++    assert truncated.partial is True
++    whole = FragmentGenerator().generate(source_file="big.md", content=MARKDOWN)
++    assert whole.partial is False
+diff --git a/tests/test_importer.py b/tests/test_importer.py
+new file mode 100644
+index 0000000..b5c9fb9
+--- /dev/null
++++ b/tests/test_importer.py
+@@ -0,0 +1,182 @@
++"""Contract tests for the deterministic seed importer (Task 3).
++
++Structured imports require an explicit domain mapping; every imported node
++carries the hash-identified source version, file-scoped stable ids and a
++parent/relation structure the store can integrity-check. Duplicate imports
++replay idempotently; directory imports are manifest-anchored and incremental
++(matrix row 10).
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import os
++from pathlib import Path
++
++import pytest
++
++from soul_knowledge.domain import NodeKind, PrimaryDomain, RelationKind
++from soul_knowledge.fragment_generator import file_scoped_id
++from soul_knowledge.importer import ImportManifestError, SeedImporter
++from soul_knowledge.source_registry import SourceKind, SourceRegistry
++from soul_knowledge.store import EventStore
++
++ALPHA = (
++    b"# Alpha Lessons\n"
++    b"\n"
++    b"## First Lesson\n"
++    b"\n"
++    b"Always roll the database back before retrying.\n"
++    b"\n"
++    b"## Second Lesson\n"
++    b"\n"
++    b"See [[beta]] and [[ghost]] for the counterexample.\n"
++)
++BETA = b"# Beta\n\n## Counterexample\n\nA rollback that was itself rolled back.\n"
++
++
++def _store(tmp_path: Path) -> EventStore:
++    return EventStore(tmp_path / "soul.sqlite3")
++
++
++def _importer(store: EventStore, tmp_path: Path) -> SeedImporter:
++    return SeedImporter(store, state_dir=tmp_path / "import-state")
++
++
++def _write(path: Path, content: bytes) -> Path:
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_bytes(content)
++    return path
++
++
++def test_import_requires_an_explicit_domain_mapping(tmp_path: Path) -> None:
++    store = _store(tmp_path)
++    importer = _importer(store, tmp_path)
++    source = _write(tmp_path / "alpha.md", ALPHA)
++    with pytest.raises(TypeError):
++        importer.import_file(source, source_uri="soul://corpus/alpha.md")  # type: ignore[call-arg]
++    with pytest.raises(TypeError):
++        importer.import_file(source, domain="P1", source_uri="soul://corpus/alpha.md")  # type: ignore[arg-type]
++    receipt = importer.import_file(source, domain=PrimaryDomain.P3, source_uri="soul://corpus/alpha.md")
++    assert receipt.domain is PrimaryDomain.P3
++    for node_id in receipt.node_ids:
++        node = store.current_node(node_id)
++        assert node is not None
++        assert node.domain is PrimaryDomain.P3
++
++
++def test_seven_primary_roots_exist_after_import(tmp_path: Path) -> None:
++    store = _store(tmp_path)
++    importer = _importer(store, tmp_path)
++    importer.import_file(
++        _write(tmp_path / "alpha.md", ALPHA), domain=PrimaryDomain.P1, source_uri="soul://corpus/alpha.md"
++    )
++    root = store.current_node("KROOT")
++    assert root is not None and root.kind is NodeKind.ROOT
++    for domain in PrimaryDomain:
++        node = store.current_node(domain.value)
++        assert node is not None, domain
++        assert node.kind is NodeKind.PRIMARY
++        assert node.parent_id == "KROOT"
++        assert node.summary == domain.title
++        relations = store.relations_from("KROOT")
++        assert any(r.kind is RelationKind.PARENT_OF and r.target_node_id == domain.value for r in relations)
++
++
++def test_provenance_and_source_version_are_preserved(tmp_path: Path) -> None:
++    store = _store(tmp_path)
++    importer = _importer(store, tmp_path)
++    source = _write(tmp_path / "alpha.md", ALPHA)
++    receipt = importer.import_file(source, domain=PrimaryDomain.P1, source_uri="soul://corpus/alpha.md")
++    active = SourceRegistry(store).active(SourceKind.OPERATOR_IMPORT)
++    assert active is not None
++    assert receipt.source_version_id == active.source_version_id
++    assert receipt.content_sha256 == hashlib.sha256(ALPHA).hexdigest()
++    node = store.current_node(receipt.node_ids[0])
++    assert node is not None
++    assert node.source_version_id == receipt.source_version_id
++    assert "soul://corpus/alpha.md" in node.provenance
++
++
++def test_duplicate_import_is_idempotent(tmp_path: Path) -> None:
++    store = _store(tmp_path)
++    importer = _importer(store, tmp_path)
++    source = _write(tmp_path / "alpha.md", ALPHA)
++    first = importer.import_file(source, domain=PrimaryDomain.P1, source_uri="soul://corpus/alpha.md")
++    events = store.event_count()
++    watermark = store.knowledge_high_watermark()
++    second = importer.import_file(source, domain=PrimaryDomain.P1, source_uri="soul://corpus/alpha.md")
++    assert second.idempotent_replay is True
++    assert second.events_appended == 0
++    assert second.source_version_id == first.source_version_id
++    assert second.node_ids == first.node_ids
++    assert store.event_count() == events
++    assert store.knowledge_high_watermark() == watermark
++    assert store.node_version(first.node_ids[0]) == 1
++
++
++def test_stable_file_scoped_ids_follow_the_relative_name(tmp_path: Path) -> None:
++    store = _store(tmp_path)
++    importer = _importer(store, tmp_path)
++    one = _write(tmp_path / "one" / "alpha.md", ALPHA)
++    two = _write(tmp_path / "two" / "alpha.md", ALPHA)
++    first = importer.import_file(one, domain=PrimaryDomain.P1, source_uri="soul://corpus/alpha.md")
++    second = importer.import_file(two, domain=PrimaryDomain.P1, source_uri="soul://mirror/alpha.md")
++    assert first.node_ids == second.node_ids
++    assert second.idempotent_replay is True
++
++
++def test_parent_relation_integrity_and_unresolved_links(tmp_path: Path) -> None:
++    store = _store(tmp_path)
++    importer = _importer(store, tmp_path)
++    alpha = _write(tmp_path / "alpha.md", ALPHA)
++    receipt = importer.import_file(alpha, domain=PrimaryDomain.P1, source_uri="soul://corpus/alpha.md")
++    # [[beta]] and [[ghost]] cannot resolve yet; both are reported, neither stored.
++    assert receipt.unresolved_links == ("beta", "ghost")
++    file_id = file_scoped_id("alpha.md")
++    root_relations = store.relations_from(PrimaryDomain.P1.value)
++    assert any(r.kind is RelationKind.PARENT_OF and r.target_node_id == file_id for r in root_relations)
++    file_relations = store.relations_from(file_id)
++    sections = {r.target_node_id for r in file_relations if r.kind is RelationKind.PARENT_OF}
++    assert f"{file_id}_first_lesson" in sections
++    assert f"{file_id}_second_lesson" in sections
++    assert not any(r.kind is RelationKind.DEPENDS_ON for r in file_relations)
++    # Once the target file exists, a re-import resolves the link deterministically.
++    _write(tmp_path / "beta.md", BETA)
++    importer.import_file(tmp_path / "beta.md", domain=PrimaryDomain.P1, source_uri="soul://corpus/beta.md")
++    again = importer.import_file(alpha, domain=PrimaryDomain.P1, source_uri="soul://corpus/alpha.md")
++    assert again.unresolved_links == ("ghost",)
++    resolved = store.relations_from(file_id)
++    assert any(r.kind is RelationKind.DEPENDS_ON and r.target_node_id == file_scoped_id("beta.md") for r in resolved)
++
++
++def test_manifest_anchored_incremental_import(tmp_path: Path) -> None:
++    """Row 10: the import manifest is anchored to the corpus root and content-hashed."""
++    store = _store(tmp_path)
++    importer = _importer(store, tmp_path)
++    corpus = tmp_path / "corpus"
++    alpha = _write(corpus / "alpha.md", ALPHA)
++    _write(corpus / "beta.md", BETA)
++    receipts = importer.import_directory(corpus, domain=PrimaryDomain.P2)
++    assert len(receipts) == 2
++    watermark = store.knowledge_high_watermark()
++    assert importer.import_directory(corpus, domain=PrimaryDomain.P2) == []
++    assert store.knowledge_high_watermark() == watermark
++    # A content change re-imports exactly the changed file.
++    alpha.write_bytes(ALPHA + b"\n## Extra\n\nMore.\n")
++    receipts = importer.import_directory(corpus, domain=PrimaryDomain.P2)
++    assert len(receipts) == 1
++    assert receipts[0].content_sha256 == hashlib.sha256(ALPHA + b"\n## Extra\n\nMore.\n").hexdigest()
++    assert store.knowledge_high_watermark() > watermark
++    # An mtime-only touch is not a change (content hash, never stat).
++    os.utime(alpha, None)
++    assert importer.import_directory(corpus, domain=PrimaryDomain.P2) == []
++    # The manifest is anchored: a manifest written for another root fails closed.
++    manifest_path = tmp_path / "import-state" / "import_manifest.json"
++    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
++    assert manifest["root"] == str(corpus.resolve())
++    manifest["root"] = str(tmp_path.resolve())
++    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
++    with pytest.raises(ImportManifestError):
++        importer.import_directory(corpus, domain=PrimaryDomain.P2)
+diff --git a/tests/test_projection.py b/tests/test_projection.py
+new file mode 100644
+index 0000000..2d41a63
+--- /dev/null
++++ b/tests/test_projection.py
+@@ -0,0 +1,636 @@
++"""Contract tests for the atomic Graphify projection (Task 3).
++
++A single serialized projector replays knowledge-affecting events in
++``knowledge_seq`` order, derives a Graphify-schema graph deterministically,
++publishes a content-addressed generation (graph.json + report + labels +
++signatures + analysis + HTML view + manifest), and activates it through one
++atomic ``CURRENT`` pointer gated by a compare-and-swap on the knowledge
++watermark (spec section 7.4; matrix rows 4-14, 17-20, 23-24, 26-32, 35).
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import os
++import shutil
++import subprocess
++import sys
++import time
++from pathlib import Path
++from typing import Any
++
++import pytest
++
++from soul_knowledge.audit import AuditLog
++from soul_knowledge.domain import Event, EventKind, Node, PrimaryDomain
++from soul_knowledge.events import Invocation, InvocationOutcome
++from soul_knowledge.fragment_generator import (
++    FRAGMENT_GENERATOR_VERSION,
++    FRAGMENT_PROMPT_FINGERPRINT,
++    FragmentGenerator,
++    file_scoped_id,
++)
++from soul_knowledge.graphify_adapter import GraphifyAdapter
++from soul_knowledge.importer import SeedImporter
++from soul_knowledge.projection import (
++    ARTIFACT_NAMES,
++    FragmentCache,
++    GraphProjector,
++    ProjectionValidationError,
++    ProjectorBusy,
++    ShrinkGuardError,
++    StalePublicationError,
++)
++from soul_knowledge.source_registry import SourceRegistry
++from soul_knowledge.source_watcher import ChangeKind, SourceWatcher
++from soul_knowledge.store import EventStore
++
++ALPHA = (
++    b"# Alpha Lessons\n"
++    b"\n"
++    b"## First Lesson\n"
++    b"\n"
++    b"Always roll the database back before retrying.\n"
++    b"\n"
++    b"## Second Lesson\n"
++    b"\n"
++    b"See [[beta]] and [[ghost]] for the counterexample.\n"
++)
++BETA = b"# Beta\n\n## Counterexample\n\nA rollback that was itself rolled back.\n"
++GAMMA = b"# Gamma\n\n## Standing Order\n\nNever widen a transaction to cover reads.\n"
++
++SRC = Path(__file__).resolve().parents[1] / "src"
++
++
++def _populated(tmp_path: Path) -> tuple[EventStore, SeedImporter]:
++    store = EventStore(tmp_path / "soul.sqlite3")
++    importer = SeedImporter(store, state_dir=tmp_path / "import-state")
++    corpus = tmp_path / "corpus"
++    corpus.mkdir()
++    (corpus / "alpha.md").write_bytes(ALPHA)
++    (corpus / "beta.md").write_bytes(BETA)
++    importer.import_directory(corpus, domain=PrimaryDomain.P1)
++    return store, importer
++
++
++def _projector(store: EventStore, tmp_path: Path) -> GraphProjector:
++    return GraphProjector(store, output_root=tmp_path / "out")
++
++
++def _active_generation(tmp_path: Path) -> Path:
++    pointer = (tmp_path / "out" / "CURRENT").read_text(encoding="utf-8").strip()
++    return tmp_path / "out" / "generations" / pointer
++
++
++def _manifest(tmp_path: Path) -> dict:
++    return json.loads((_active_generation(tmp_path) / "manifest.json").read_text(encoding="utf-8"))
++
++
++def _graph_json(tmp_path: Path) -> dict:
++    return json.loads((_active_generation(tmp_path) / "graph.json").read_text(encoding="utf-8"))
++
++
++# ------------------------------------------------------------ publication
++
++
++def test_rebuild_publishes_a_manifest_gated_generation(tmp_path: Path) -> None:
++    store, _ = _populated(tmp_path)
++    receipt = _projector(store, tmp_path).rebuild()
++    assert receipt.activated is True
++    assert receipt.projection_version.startswith("gen-")
++    assert receipt.source_knowledge_high_watermark == store.knowledge_high_watermark()
++    generation = Path(receipt.generation_dir)
++    assert generation.is_dir()
++    assert generation.parent.name == "generations"
++    assert generation.name == receipt.content_hash
++    for name in ARTIFACT_NAMES:
++        assert (generation / name).is_file(), name
++    assert (tmp_path / "out" / "CURRENT").read_text(encoding="utf-8").strip() == generation.name
++    manifest = _manifest(tmp_path)
++    assert manifest["projection_version"] == receipt.projection_version
++    assert manifest["content_hash"] == receipt.content_hash
++    assert manifest["source_knowledge_high_watermark"] == store.knowledge_high_watermark()
++    graph_bytes = (generation / "graph.json").read_bytes()
++    assert manifest["artifacts"]["graph.json"] == hashlib.sha256(graph_bytes).hexdigest()
++    assert manifest["graph_content_hash"] == hashlib.sha256(graph_bytes).hexdigest()
++    assert store.projection_version() == receipt.projection_version
++
++
++def test_write_receipt_carries_the_active_projection_version(tmp_path: Path) -> None:
++    store, _ = _populated(tmp_path)
++    receipt = _projector(store, tmp_path).rebuild()
++    current = store.current_node("P1")
++    assert current is not None
++    event = Event(kind=EventKind.NODE_UPSERT, node_id="P1", domain=PrimaryDomain.P1, node=current)
++    write = store.commit(event, invocation=Invocation.create("knowledge.log_event", request_hash="x"))
++    assert write.projection_version == receipt.projection_version
++    assert write.source_knowledge_high_watermark == store.knowledge_high_watermark()
++
++
++# ------------------------------------------------------- cache (rows 4-9)
++
++
++def test_cache_keyed_on_content_hash_not_stat(tmp_path: Path) -> None:
++    cache = FragmentCache(tmp_path / "cache")
++    key = cache.key_for("a.md", b"# A\n")
++    assert cache.get(key) is None
++    cache.put(key, {"nodes": [], "edges": []})
++    assert cache.get(key) == {"nodes": [], "edges": []}
++    touched = tmp_path / "a.md"
++    touched.write_bytes(b"# A\n")
++    os.utime(touched, (0, 0))
++    assert cache.key_for("a.md", b"# A\n") == key
++    assert cache.get(cache.key_for("a.md", b"# B\n")) is None
++
++
++def test_cache_namespace_pins_generator_version(tmp_path: Path) -> None:
++    cache = FragmentCache(tmp_path / "cache")
++    assert FRAGMENT_GENERATOR_VERSION in cache.namespace
++    key = cache.key_for("a.md", b"x")
++    cache.put(key, {"nodes": []})
++    bumped = FragmentCache(tmp_path / "cache", namespace="fragment-generator-0.0.0")
++    assert bumped.get(key) is None
++
++
++def test_fragment_fingerprint_is_stable(tmp_path: Path) -> None:
++    assert len(FRAGMENT_PROMPT_FINGERPRINT) == 64
++    int(FRAGMENT_PROMPT_FINGERPRINT, 16)
++    adapter = GraphifyAdapter()
++    fragment = adapter.fragment_from_markdown(source_file="a.md", content=b"# A\n")
++    again = adapter.fragment_from_markdown(source_file="a.md", content=b"# A\n")
++    assert fragment.fingerprint == FRAGMENT_PROMPT_FINGERPRINT
++    assert again.fingerprint == fragment.fingerprint
++
++
++def test_truncated_source_is_not_served_from_cache(tmp_path: Path) -> None:
++    cache = FragmentCache(tmp_path / "cache")
++    adapter = GraphifyAdapter(generator=FragmentGenerator(max_source_bytes=64), cache=cache)
++    big = ALPHA * 100
++    first = adapter.fragment_from_markdown(source_file="big.md", content=big)
++    assert first.partial is True
++    assert cache.entries() == []
++    second = adapter.fragment_from_markdown(source_file="big.md", content=big)
++    assert second.partial is True
++    assert cache.entries() == []
++
++
++def test_cache_is_portable_across_roots(tmp_path: Path) -> None:
++    cache = FragmentCache(tmp_path / "cache-a")
++    key = cache.key_for("docs/a.md", b"# A\n")
++    cache.put(key, {"nodes": [{"id": "doc_a"}], "edges": []})
++    shutil.copytree(tmp_path / "cache-a", tmp_path / "cache-b")
++    moved = FragmentCache(tmp_path / "cache-b")
++    assert moved.get(key) == {"nodes": [{"id": "doc_a"}], "edges": []}
++
++
++def test_cache_prune_bounded_by_live_documents(tmp_path: Path) -> None:
++    cache = FragmentCache(tmp_path / "cache")
++    keys = [cache.key_for(f"{name}.md", name.encode()) for name in ("a", "b", "c")]
++    for key in keys:
++        cache.put(key, {"nodes": []})
++    removed = cache.prune(keys[:1])
++    assert removed == 2
++    assert cache.entries() == keys[:1]
++
++
++# -------------------------------------------- watch and lock (rows 11-13)
++
++
++def test_source_change_triggers_rebuild(tmp_path: Path) -> None:
++    store, importer = _populated(tmp_path)
++    projector = _projector(store, tmp_path)
++    first = projector.rebuild()
++
++    def _update(_changes: list) -> None:
++        importer.import_directory(tmp_path / "corpus", domain=PrimaryDomain.P1)
++        projector.rebuild()
++
++    watcher = SourceWatcher(tmp_path / "corpus", state_path=tmp_path / "watch-state.json", on_change=_update)
++    baseline = watcher.poll()
++    assert {change.kind for change in baseline} == {ChangeKind.ADDED}
++    (tmp_path / "corpus" / "gamma.md").write_bytes(GAMMA)
++    changes = watcher.poll()
++    assert [change.kind for change in changes] == [ChangeKind.ADDED]
++    assert changes[0].path == "gamma.md"
++    active = projector.active_manifest()
++    assert active is not None
++    assert active["source_knowledge_high_watermark"] == store.knowledge_high_watermark()
++    assert active["source_knowledge_high_watermark"] > first.source_knowledge_high_watermark
++
++
++def test_doc_change_triggers_deterministic_update(tmp_path: Path) -> None:
++    """Row 12: a document change runs the deterministic pipeline; no flag-only path."""
++    store, importer = _populated(tmp_path)
++    projector = _projector(store, tmp_path)
++    projector.rebuild()
++
++    def _update(_changes: list) -> None:
++        importer.import_directory(tmp_path / "corpus", domain=PrimaryDomain.P1)
++        projector.rebuild()
++
++    watcher = SourceWatcher(tmp_path / "corpus", state_path=tmp_path / "watch-state.json", on_change=_update)
++    watcher.poll()
++    assert not hasattr(watcher, "needs_update")
++    (tmp_path / "corpus" / "alpha.md").write_bytes(ALPHA + b"\n## Extra Lesson\n\nMore.\n")
++    changes = watcher.poll()
++    assert [change.kind for change in changes] == [ChangeKind.CHANGED]
++    graph = _graph_json(tmp_path)
++    ids = {node["id"] for node in graph["nodes"]}
++    assert f"{file_scoped_id('alpha.md')}_extra_lesson" in ids
++
++
++def test_single_writer_lock_and_pending_drain(tmp_path: Path) -> None:
++    store, importer = _populated(tmp_path)
++    first = _projector(store, tmp_path)
++    second = _projector(store, tmp_path)
++    with first.hold_lock():
++        with pytest.raises(ProjectorBusy):
++            second.rebuild()
++        (tmp_path / "corpus" / "gamma.md").write_bytes(GAMMA)
++        importer.import_file(
++            tmp_path / "corpus" / "gamma.md", domain=PrimaryDomain.P2, source_uri="soul://corpus/gamma.md"
++        )
++    receipt = second.rebuild()
++    assert receipt.source_knowledge_high_watermark == store.knowledge_high_watermark()
++    ids = {node["id"] for node in _graph_json(tmp_path)["nodes"]}
++    assert file_scoped_id("gamma.md") in ids
++
++
++# ------------------------------------- invariance and build gate (rows 14, 17-20)
++
++
++def _rebuild_hash(root: Path) -> str:
++    store = EventStore(root / "soul.sqlite3")
++    importer = SeedImporter(store, state_dir=root / "import-state")
++    corpus = root / "corpus"
++    corpus.mkdir()
++    (corpus / "alpha.md").write_bytes(ALPHA)
++    (corpus / "beta.md").write_bytes(BETA)
++    importer.import_directory(corpus, domain=PrimaryDomain.P1)
++    return GraphProjector(store, output_root=root / "out").rebuild().content_hash
++
++
++def test_rebuild_invariant_across_roots_and_eols(tmp_path: Path) -> None:
++    first = _rebuild_hash(tmp_path / "checkout-one")
++    second = _rebuild_hash(tmp_path / "checkout-two" / "nested")
++    assert first == second
++    generator = FragmentGenerator()
++    lf = generator.generate(source_file="alpha.md", content=ALPHA)
++    crlf = generator.generate(source_file="alpha.md", content=ALPHA.replace(b"\n", b"\r\n"))
++    assert lf.to_dict() == crlf.to_dict()
++
++
++def test_build_warning_fails_the_gate(tmp_path: Path) -> None:
++    store, _ = _populated(tmp_path)
++    active = SourceRegistry(store).active()
++    assert active is not None
++    bad = Node(node_id="bad/id", domain=PrimaryDomain.P1, summary="bad", source_version_id=active.source_version_id)
++    store.append_domain(
++        Event(kind=EventKind.NODE_UPSERT, node_id="bad/id", domain=PrimaryDomain.P1, node=bad),
++        idempotency_key="bad-node",
++    )
++    projector = _projector(store, tmp_path)
++    with pytest.raises(ProjectionValidationError):
++        projector.rebuild()
++    assert projector.active_manifest() is None
++    assert store.projection_version() is None
++
++
++def test_explicit_provenance_prevents_cross_file_wipes(tmp_path: Path) -> None:
++    adapter = GraphifyAdapter()
++    alpha = adapter.fragment_from_markdown(source_file="alpha.md", content=ALPHA)
++    beta = adapter.fragment_from_markdown(source_file="beta.md", content=BETA)
++    merged = adapter.merge_fragments([alpha, beta])
++    beta_before = {node["id"] for node in merged["nodes"] if node["source_file"] == "beta.md"}
++    regenerated = adapter.fragment_from_markdown(source_file="alpha.md", content=b"# Alpha v2\n\n## Changed\n\nNew.\n")
++    assert all(node["source_file"] == "alpha.md" for node in regenerated.nodes)
++    remerged = adapter.replace_file_tier(merged, regenerated)
++    beta_after = {node["id"] for node in remerged["nodes"] if node["source_file"] == "beta.md"}
++    assert beta_after == beta_before
++    alpha_labels = [node["label"] for node in remerged["nodes"] if node["source_file"] == "alpha.md"]
++    assert "Alpha v2" in alpha_labels
++
++
++def test_shrink_guard_blocks_silent_loss(tmp_path: Path) -> None:
++    store, _ = _populated(tmp_path)
++    projector = _projector(store, tmp_path)
++    first = projector.rebuild()
++    for node_id in (f"{file_scoped_id('beta.md')}_counterexample", file_scoped_id("beta.md")):
++        store.append_domain(
++            Event(kind=EventKind.NODE_RETIRE, node_id=node_id, domain=PrimaryDomain.P1),
++            idempotency_key=f"retire:{node_id}",
++        )
++    with pytest.raises(ShrinkGuardError):
++        projector.rebuild()
++    receipt = projector.rebuild(allow_shrink=True)
++    assert receipt.node_count < first.node_count
++
++
++def test_dedup_disabled_on_guarded_build(monkeypatch: pytest.MonkeyPatch) -> None:
++    import soul_knowledge.graphify_adapter as adapter_module
++
++    calls: list[dict[str, Any]] = []
++    original = adapter_module.build_from_json
++
++    def spy(extraction: dict, **kwargs: Any) -> Any:
++        calls.append(kwargs)
++        return original(extraction, **kwargs)
++
++    monkeypatch.setattr(adapter_module, "build_from_json", spy)
++    adapter = GraphifyAdapter()
++    fragment = adapter.generate_fragment(
++        nodes=[
++            {"id": "doc_a_one", "label": "Same Label", "file_type": "document", "source_file": "a.md"},
++            {"id": "doc_a_two", "label": "Same Label", "file_type": "document", "source_file": "a.md"},
++        ],
++        edges=[],
++    )
++    graph = adapter.build_graph(fragment.to_dict())
++    assert calls and calls[0].get("dedup") is False
++    assert {"doc_a_one", "doc_a_two"} <= set(graph.nodes)
++
++
++# ------------------------------------ atomic activation (rows 23-24, crash probes)
++
++
++def test_atomic_activation_is_fsynced_and_manifest_gated(tmp_path: Path) -> None:
++    store, _ = _populated(tmp_path)
++    projector = _projector(store, tmp_path)
++    receipt = projector.rebuild()
++    pointer = tmp_path / "out" / "CURRENT"
++    assert pointer.is_file()
++    generation = _active_generation(tmp_path)
++    assert (generation / "manifest.json").is_file()
++    # Torn publication: a pointer naming a generation without a manifest never serves.
++    torn = tmp_path / "out" / "generations" / "torn-generation"
++    torn.mkdir()
++    (torn / "graph.json").write_text("{}", encoding="utf-8")
++    pointer.write_text("torn-generation\n", encoding="utf-8")
++    repaired = projector.repair_if_stale()
++    assert repaired.repaired is True
++    assert pointer.read_text(encoding="utf-8").strip() == receipt.content_hash
++    manifest = projector.active_manifest()
++    assert manifest is not None and manifest["projection_version"] == receipt.projection_version
++
++
++def test_activation_swap_failure_leaves_previous_pointer_and_repairs(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    store, importer = _populated(tmp_path)
++    projector = _projector(store, tmp_path)
++    first = projector.rebuild()
++    (tmp_path / "corpus" / "gamma.md").write_bytes(GAMMA)
++    importer.import_file(tmp_path / "corpus" / "gamma.md", domain=PrimaryDomain.P2, source_uri="soul://corpus/gamma.md")
++    real_replace = os.replace
++
++    def crash_on_pointer(src: Any, dst: Any) -> None:
++        if str(dst).endswith("CURRENT"):
++            raise OSError("simulated crash during pointer swap")
++        real_replace(src, dst)
++
++    monkeypatch.setattr(os, "replace", crash_on_pointer)
++    with pytest.raises(OSError, match="simulated crash"):
++        projector.rebuild()
++    # The store CAS committed the new version but the pointer still names the old one.
++    pointer_manifest = projector.active_manifest()
++    assert pointer_manifest is not None
++    assert pointer_manifest["projection_version"] == first.projection_version
++    assert store.projection_version() != first.projection_version
++    monkeypatch.undo()
++    repaired = projector.repair_if_stale()
++    assert repaired.repaired is True
++    manifest = projector.active_manifest()
++    assert manifest is not None and manifest["projection_version"] == store.projection_version()
++    assert manifest["source_knowledge_high_watermark"] == store.knowledge_high_watermark()
++
++
++def test_unchanged_artifact_is_not_rewritten(tmp_path: Path) -> None:
++    store, _ = _populated(tmp_path)
++    projector = _projector(store, tmp_path)
++    first = projector.rebuild()
++    generation = Path(first.generation_dir)
++    before = {path.name: (path.stat().st_ino, path.stat().st_mtime_ns) for path in generation.iterdir()}
++    pointer = tmp_path / "out" / "CURRENT"
++    pointer_before = (pointer.stat().st_ino, pointer.stat().st_mtime_ns)
++    time.sleep(0.01)
++    second = projector.rebuild()
++    assert second.content_hash == first.content_hash
++    assert Path(second.generation_dir) == generation
++    after = {path.name: (path.stat().st_ino, path.stat().st_mtime_ns) for path in generation.iterdir()}
++    assert before == after
++    assert (pointer.stat().st_ino, pointer.stat().st_mtime_ns) == pointer_before
++
++
++# --------------------------------------------- communities (rows 26-31)
++
++
++def test_pinned_partitioner_recorded_in_manifest(tmp_path: Path) -> None:
++    import importlib.util
++
++    store, _ = _populated(tmp_path)
++    _projector(store, tmp_path).rebuild()
++    manifest = _manifest(tmp_path)
++    assert importlib.util.find_spec("graspologic") is None
++    assert manifest["partitioner"]["name"] == "networkx-louvain"
++    assert manifest["partitioner"]["seed"] == 42
++    assert manifest["partitioner"]["resolution"] == 1.0
++
++
++def test_partition_input_canonical_across_hash_seeds(tmp_path: Path) -> None:
++    script = (
++        "import json, sys\n"
++        f"sys.path.insert(0, {str(SRC)!r})\n"
++        "from soul_knowledge.graphify_adapter import GraphifyAdapter\n"
++        "adapter = GraphifyAdapter()\n"
++        "nodes = [{'id': f'n{i}', 'label': f'N{i}', 'file_type': 'document', 'source_file': 'a.md'}"
++        " for i in range(8)]\n"
++        "edges = [{'source': f'n{i}', 'target': f'n{(i + 1) % 8}', 'relation': 'contains',"
++        " 'confidence': 'EXTRACTED', 'source_file': 'a.md'} for i in range(8)]\n"
++        "edges += [{'source': 'n0', 'target': 'n4', 'relation': 'contains', 'confidence': 'AMBIGUOUS',"
++        " 'source_file': 'a.md'}]\n"
++        "fragment = adapter.generate_fragment(nodes=nodes, edges=edges)\n"
++        "graph = adapter.build_graph(fragment.to_dict())\n"
++        "print(json.dumps({str(k): v for k, v in adapter.partition(graph).items()}, sort_keys=True))\n"
++    )
++    outputs = []
++    for seed in ("0", "1"):
++        completed = subprocess.run(
++            [sys.executable, "-c", script],
++            env={"PATH": os.environ.get("PATH", ""), "PYTHONHASHSEED": seed, "PYTHONPATH": str(SRC)},
++            capture_output=True,
++            text=True,
++            timeout=120,
++            check=False,
++        )
++        assert completed.returncode == 0, completed.stderr
++        outputs.append(completed.stdout.strip())
++    assert outputs[0] == outputs[1]
++
++
++def test_community_ids_internal_and_signed(tmp_path: Path) -> None:
++    store, _ = _populated(tmp_path)
++    _projector(store, tmp_path).rebuild()
++    graph = _graph_json(tmp_path)
++    signatures = json.loads((_active_generation(tmp_path) / "signatures.json").read_text(encoding="utf-8"))
++    member_sigs = set()
++    for node in graph["nodes"]:
++        assert "community" not in node
++        sig = node.get("community_sig")
++        assert isinstance(sig, str) and len(sig) == 16
++        member_sigs.add(sig)
++    assert member_sigs <= set(signatures)
++    for members in signatures.values():
++        assert members == sorted(members)
++
++
++def test_hub_labels_are_placeholders(tmp_path: Path) -> None:
++    store, _ = _populated(tmp_path)
++    _projector(store, tmp_path).rebuild()
++    labels = json.loads((_active_generation(tmp_path) / "labels.json").read_text(encoding="utf-8"))
++    assert labels
++    assert set(labels.values()) == {"UNREVIEWED"}
++
++
++def test_hub_policy_is_recorded(tmp_path: Path) -> None:
++    store, _ = _populated(tmp_path)
++    _projector(store, tmp_path).rebuild()
++    manifest = _manifest(tmp_path)
++    assert manifest["hub_policy"] == {"exclude_hubs_percentile": 99, "ambiguous_scale": 0.5}
++
++
++def test_cohesion_is_not_a_quality_score(tmp_path: Path) -> None:
++    store, _ = _populated(tmp_path)
++    _projector(store, tmp_path).rebuild()
++    analysis = json.loads((_active_generation(tmp_path) / "analysis.json").read_text(encoding="utf-8"))
++    diagnostics = analysis["structural_diagnostics"]
++    assert "cohesion_by_community_sig" in diagnostics
++    assert "never a knowledge-quality" in diagnostics["note"]
++    for key in diagnostics:
++        assert key not in {"p", "m", "e", "P", "M", "E"}
++
++
++# --------------------------------------------- report and view (rows 32, 35)
++
++
++def test_report_bytes_are_date_independent(tmp_path: Path) -> None:
++    import re
++
++    store, _ = _populated(tmp_path)
++    projector = _projector(store, tmp_path)
++    first = projector.rebuild()
++    report = Path(first.generation_dir) / "GRAPH_REPORT.md"
++    before = report.read_bytes()
++    time.sleep(1.05)
++    second = projector.rebuild()
++    assert second.content_hash == first.content_hash
++    assert report.read_bytes() == before
++    assert not re.search(rb"\d{4}-\d{2}-\d{2}", before)
++
++
++def test_html_view_is_generation_keyed(tmp_path: Path) -> None:
++    store, importer = _populated(tmp_path)
++    projector = _projector(store, tmp_path)
++    first = projector.rebuild()
++    html = (Path(first.generation_dir) / "graph.html").read_text(encoding="utf-8")
++    assert first.projection_version in html
++    (tmp_path / "corpus" / "gamma.md").write_bytes(GAMMA)
++    importer.import_file(tmp_path / "corpus" / "gamma.md", domain=PrimaryDomain.P2, source_uri="soul://corpus/gamma.md")
++    second = projector.rebuild()
++    html2 = (Path(second.generation_dir) / "graph.html").read_text(encoding="utf-8")
++    assert second.projection_version in html2
++    assert html2 != html
++
++
++# ------------------------------------ watermark discipline and repair
++
++
++def test_rejects_older_knowledge_watermarks(tmp_path: Path) -> None:
++    store, _ = _populated(tmp_path)
++    projector = _projector(store, tmp_path)
++    full = projector.rebuild()
++    mark = store.knowledge_high_watermark()
++    assert mark > 0
++    with pytest.raises(StalePublicationError):
++        projector.rebuild(upto_knowledge_seq=mark - 1, allow_shrink=True)
++    assert store.projection_version() == full.projection_version
++    manifest = projector.active_manifest()
++    assert manifest is not None and manifest["projection_version"] == full.projection_version
++
++
++def test_audit_only_events_leave_the_projection_unchanged(tmp_path: Path) -> None:
++    store, _ = _populated(tmp_path)
++    projector = _projector(store, tmp_path)
++    projector.rebuild()
++    pointer_before = (tmp_path / "out" / "CURRENT").read_bytes()
++    watermark = store.knowledge_high_watermark()
++    audit = AuditLog(store)
++    invocation = Invocation.create("knowledge.query", request_hash="read-only")
++    audit.begin(invocation)
++    audit.complete(invocation.invocation_id, InvocationOutcome(status="success"))
++    store.append_domain(
++        Event(
++            kind=EventKind.ADMIN,
++            node_id="KROOT",
++            domain=PrimaryDomain.P1,
++            knowledge_affecting=False,
++            payload={"note": "operator review"},
++        ),
++        idempotency_key="admin-note",
++    )
++    assert store.event_high_watermark() > watermark
++    assert store.knowledge_high_watermark() == watermark
++    assert (tmp_path / "out" / "CURRENT").read_bytes() == pointer_before
++    receipt = projector.repair_if_stale()
++    assert receipt.repaired is False
++    assert receipt.activated is False
++    assert (tmp_path / "out" / "CURRENT").read_bytes() == pointer_before
++
++
++def test_deterministic_rebuild_from_replay_at_a_fixed_watermark(tmp_path: Path) -> None:
++    store, importer = _populated(tmp_path)
++    projector = _projector(store, tmp_path)
++    mark = store.knowledge_high_watermark()
++    first = projector.rebuild(upto_knowledge_seq=mark)
++    (tmp_path / "corpus" / "gamma.md").write_bytes(GAMMA)
++    importer.import_file(tmp_path / "corpus" / "gamma.md", domain=PrimaryDomain.P2, source_uri="soul://corpus/gamma.md")
++    assert store.knowledge_high_watermark() > mark
++    second = projector.rebuild(upto_knowledge_seq=mark)
++    assert second.content_hash == first.content_hash
++    full = projector.rebuild()
++    assert full.content_hash != first.content_hash
++    assert full.source_knowledge_high_watermark == store.knowledge_high_watermark()
++
++
++def test_recover_incomplete_runs_the_projection_repair_hook(tmp_path: Path) -> None:
++    store, _ = _populated(tmp_path)
++    projector = _projector(store, tmp_path)
++    projector.rebuild()
++    audit = AuditLog(store)
++    invocation = Invocation.create("knowledge.log_event", request_hash="crash", idempotency_key="crash-key")
++    audit.begin(invocation)
++    gamma = Node(
++        node_id="gamma",
++        parent_id="P2",
++        domain=PrimaryDomain.P2,
++        summary="Gamma",
++        payload={"source_file": "gamma.md"},
++        provenance=("soul://corpus/gamma.md",),
++        source_version_id=SourceRegistry(store).active().source_version_id,  # type: ignore[union-attr]
++    )
++    store.append_domain(
++        Event(kind=EventKind.NODE_UPSERT, node_id="gamma", domain=PrimaryDomain.P2, node=gamma),
++        idempotency_key="crash-key",
++    )
++    (tmp_path / "out" / "CURRENT").unlink()
++
++    def _repair() -> None:
++        projector.repair_if_stale()
++
++    receipts = audit.recover_incomplete(projection_repair=_repair, stale_after_seconds=0)
++    assert len(receipts) == 1
++    assert receipts[0].status == "success"
++    assert receipts[0].outcome.get("projection_outcome") == "repaired"
++    manifest = projector.active_manifest()
++    assert manifest is not None
++    assert manifest["source_knowledge_high_watermark"] == store.knowledge_high_watermark()
+diff --git a/tests/test_read_model_validator.py b/tests/test_read_model_validator.py
+new file mode 100644
+index 0000000..ac1c221
+--- /dev/null
++++ b/tests/test_read_model_validator.py
+@@ -0,0 +1,241 @@
++"""Contract tests for the product read-model validator (Task 3).
++
++The validator fails closed on anything Graphify's lenient readers accept:
++unknown schema versions, unknown top-level keys, bad endpoints, invalid file
++types or confidences, junk nodes, absolute checkout paths, secret-shaped
++strings and artifact hash mismatches (matrix rows 15, 21, 22, 33, 34, 39).
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++from pathlib import Path
++from typing import Any
++
++import pytest
++
++from soul_knowledge.domain import Event, EventKind, PrimaryDomain, Relation, RelationKind
++from soul_knowledge.fragment_generator import file_scoped_id
++from soul_knowledge.graphify_adapter import GraphifyAdapter
++from soul_knowledge.importer import SeedImporter
++from soul_knowledge.projection import GraphProjector
++from soul_knowledge.read_model_validator import ReadModelValidator, ValidationReport
++from soul_knowledge.store import EventStore
++
++ALPHA = b"# Alpha Lessons\n\n## First Lesson\n\nAlways roll the database back before retrying.\n"
++BETA = b"# Beta\n\n## Counterexample\n\nA rollback that was itself rolled back.\n"
++
++
++def _generation(tmp_path: Path) -> tuple[EventStore, Path, dict[str, Any]]:
++    store = EventStore(tmp_path / "soul.sqlite3")
++    importer = SeedImporter(store, state_dir=tmp_path / "import-state")
++    corpus = tmp_path / "corpus"
++    corpus.mkdir()
++    (corpus / "alpha.md").write_bytes(ALPHA)
++    (corpus / "beta.md").write_bytes(BETA)
++    importer.import_directory(corpus, domain=PrimaryDomain.P1)
++    projector = GraphProjector(store, output_root=tmp_path / "out")
++    receipt = projector.rebuild()
++    generation = Path(receipt.generation_dir)
++    manifest = json.loads((generation / "manifest.json").read_text(encoding="utf-8"))
++    return store, generation, manifest
++
++
++def _retamper(generation: Path, manifest: dict[str, Any], mutate) -> dict[str, Any]:
++    """Apply *mutate* to graph.json, then honestly re-hash and re-write the manifest."""
++    from soul_knowledge.domain import canonical_json
++
++    graph_path = generation / "graph.json"
++    graph = json.loads(graph_path.read_text(encoding="utf-8"))
++    mutate(graph)
++    graph_path.write_text(canonical_json(graph), encoding="utf-8")
++    tampered = dict(manifest)
++    tampered["artifacts"] = dict(manifest["artifacts"])
++    tampered["artifacts"]["graph.json"] = hashlib.sha256(graph_path.read_bytes()).hexdigest()
++    (generation / "manifest.json").write_text(canonical_json(tampered) + "\n", encoding="utf-8")
++    return tampered
++
++
++def test_a_fresh_generation_passes(tmp_path: Path) -> None:
++    _, generation, manifest = _generation(tmp_path)
++    report = ReadModelValidator().validate(generation, manifest)
++    assert report.ok, report.errors
++    assert report.errors == ()
++    assert report.node_count > 0
++
++
++def test_rejects_bad_endpoints_and_unknown_keys(tmp_path: Path) -> None:
++    _, generation, manifest = _generation(tmp_path)
++    validator = ReadModelValidator()
++
++    tampered = _retamper(generation, manifest, lambda graph: graph.update({"surprise_key": {}}))
++    report = validator.validate(generation, tampered)
++    assert not report.ok
++    assert any("surprise_key" in error for error in report.errors)
++
++    _, generation, manifest = _generation(tmp_path / "second")
++
++    def add_dangling(graph: dict) -> None:
++        graph["links"].append(
++            {
++                "source": "P1",
++                "target": "missing-node",
++                "relation": "parent_of",
++                "confidence": "EXTRACTED",
++                "confidence_score": 1.0,
++                "source_file": "alpha.md",
++            }
++        )
++
++    tampered = _retamper(generation, manifest, add_dangling)
++    report = validator.validate(generation, tampered)
++    assert not report.ok
++    assert any("missing-node" in error for error in report.errors)
++
++
++def test_unknown_schema_version_fails_closed(tmp_path: Path) -> None:
++    _, generation, manifest = _generation(tmp_path)
++    tampered = _retamper(generation, manifest, lambda graph: graph["graph"].update({"schema_version": 999}))
++    report = ReadModelValidator().validate(generation, tampered)
++    assert not report.ok
++    assert any("schema" in error.lower() for error in report.errors)
++
++
++def test_junk_node_classifier(tmp_path: Path) -> None:
++    _, generation, manifest = _generation(tmp_path)
++    validator = ReadModelValidator()
++
++    base_node = {
++        "label": "Fine",
++        "file_type": "document",
++        "source_file": "junk.md",
++        "source_version_id": "sv_anything",
++    }
++    junk_cases = [
++        {**base_node, "id": "junk_blank", "label": "   "},
++        {**base_node, "id": "evil/x"},
++        {**base_node, "id": "junk_rationale", "file_type": "rationale"},
++        {"id": "junk_orphan", "label": "No provenance", "file_type": "document", "source_file": "junk.md"},
++    ]
++    for junk in junk_cases:
++        _, generation, manifest = _generation(tmp_path / f"case-{junk['id'].replace('/', '_')}")
++        tampered = _retamper(generation, manifest, lambda graph, junk=junk: graph["nodes"].append(junk))
++        report = validator.validate(generation, tampered)
++        assert not report.ok, junk
++        assert any("junk" in error.lower() for error in report.errors), (junk, report.errors)
++
++
++def test_no_absolute_checkout_paths(tmp_path: Path) -> None:
++    _, generation, manifest = _generation(tmp_path)
++    absolute = str(tmp_path / "corpus" / "alpha.md")
++
++    def poison(graph: dict) -> None:
++        graph["nodes"][0]["source_file"] = absolute
++
++    tampered = _retamper(generation, manifest, poison)
++    report = ReadModelValidator().validate(generation, tampered)
++    assert not report.ok
++    assert any("absolute" in error.lower() for error in report.errors)
++
++
++def test_secret_shapes_fail_closed(tmp_path: Path) -> None:
++    _, generation, manifest = _generation(tmp_path)
++
++    def poison(graph: dict) -> None:
++        graph["nodes"][0]["label"] = "leaked sk-" + "a" * 24
++
++    tampered = _retamper(generation, manifest, poison)
++    report = ReadModelValidator().validate(generation, tampered)
++    assert not report.ok
++    assert any("secret" in error.lower() for error in report.errors)
++
++
++def test_hash_mismatch_fails_closed(tmp_path: Path) -> None:
++    _, generation, manifest = _generation(tmp_path)
++    graph_path = generation / "graph.json"
++    graph = json.loads(graph_path.read_text(encoding="utf-8"))
++    graph["nodes"][0]["label"] = "Tampered Label"
++    from soul_knowledge.domain import canonical_json
++
++    graph_path.write_text(canonical_json(graph), encoding="utf-8")
++    report = ReadModelValidator().validate(generation, manifest)
++    assert not report.ok
++    assert any("hash" in error.lower() for error in report.errors)
++
++
++def test_invalid_confidence_and_file_type_fail_closed(tmp_path: Path) -> None:
++    _, generation, manifest = _generation(tmp_path)
++
++    def poison(graph: dict) -> None:
++        graph["links"][0]["confidence"] = "GUESSED"
++        graph["nodes"][0]["file_type"] = "hologram"
++
++    tampered = _retamper(generation, manifest, poison)
++    report = ReadModelValidator().validate(generation, tampered)
++    assert not report.ok
++    assert any("confidence" in error.lower() for error in report.errors)
++    assert any("file_type" in error.lower() for error in report.errors)
++
++
++def test_missing_artifact_fails_closed(tmp_path: Path) -> None:
++    _, generation, manifest = _generation(tmp_path)
++    (generation / "GRAPH_REPORT.md").unlink()
++    report = ReadModelValidator().validate(generation, manifest)
++    assert not report.ok
++
++
++def test_direction_and_confidence_restored(tmp_path: Path) -> None:
++    _, generation, manifest = _generation(tmp_path)
++    assert ReadModelValidator().validate(generation, manifest).ok
++    graph_path = generation / "graph.json"
++    graph = json.loads(graph_path.read_text(encoding="utf-8"))
++    assert graph["directed"] is True
++    assert all("confidence_score" in link for link in graph["links"])
++    loaded = GraphifyAdapter().load_graph(graph_path)
++    assert loaded.is_directed()
++    assert loaded.number_of_edges() == len(graph["links"])
++    assert loaded.has_edge("P1", file_scoped_id("alpha.md"))
++
++
++def test_multigraph_probe_and_parallel_edges(tmp_path: Path) -> None:
++    store, generation, manifest = _generation(tmp_path)
++    probe = GraphifyAdapter().multigraph_probe()
++    assert probe.ok, probe.error_message()
++    assert manifest["multigraph"] is False
++    # Two typed relations between the same pair survive as distinct links in the
++    # explicitly simple (non-multigraph) knowledge graph.
++    alpha = file_scoped_id("alpha.md")
++    beta = file_scoped_id("beta.md")
++    store.append_domain(
++        Event(
++            kind=EventKind.RELATION_ADD,
++            node_id=alpha,
++            domain=PrimaryDomain.P1,
++            relation=Relation(kind=RelationKind.SUPPORTS, source_node_id=alpha, target_node_id=beta),
++        ),
++        idempotency_key="extra:supports",
++    )
++    store.append_domain(
++        Event(
++            kind=EventKind.RELATION_ADD,
++            node_id=alpha,
++            domain=PrimaryDomain.P1,
++            relation=Relation(kind=RelationKind.DEPENDS_ON, source_node_id=alpha, target_node_id=beta),
++        ),
++        idempotency_key="extra:depends",
++    )
++    receipt = GraphProjector(store, output_root=tmp_path / "out").rebuild()
++    graph = json.loads((Path(receipt.generation_dir) / "graph.json").read_text(encoding="utf-8"))
++    assert graph["multigraph"] is False
++    pair = sorted(link["relation"] for link in graph["links"] if link["source"] == alpha and link["target"] == beta)
++    assert pair == ["depends_on", "supports"]
++
++
++def test_validation_report_is_serializable(tmp_path: Path) -> None:
++    _, generation, manifest = _generation(tmp_path)
++    report = ReadModelValidator().validate(generation, manifest)
++    assert isinstance(report, ValidationReport)
++    json.dumps(report.model_dump(mode="json"))
++    with pytest.raises(Exception):  # noqa: B017 - generation dir must exist
++        ReadModelValidator().validate(tmp_path / "nowhere", manifest)

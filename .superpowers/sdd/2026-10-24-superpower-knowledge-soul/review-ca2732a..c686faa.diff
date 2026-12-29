@@ -1,0 +1,3122 @@
+# Review package: ca2732a..c686faa
+
+## Commits
+c686faa feat: add auditable event and revision store
+
+## Files changed
+ src/soul_knowledge/audit.py                    | 173 ++++++
+ src/soul_knowledge/domain.py                   | 351 +++++++++++
+ src/soul_knowledge/events.py                   | 157 +++++
+ src/soul_knowledge/migrations/0001_initial.sql | 164 +++++
+ src/soul_knowledge/source_registry.py          | 458 ++++++++++++++
+ src/soul_knowledge/store.py                    | 665 +++++++++++++++++++++
+ tests/test_domain.py                           | 300 ++++++++++
+ tests/test_event_store.py                      | 788 +++++++++++++++++++++++++
+ 8 files changed, 3056 insertions(+)
+
+## Diff
+diff --git a/src/soul_knowledge/audit.py b/src/soul_knowledge/audit.py
+new file mode 100644
+index 0000000..b53b94c
+--- /dev/null
++++ b/src/soul_knowledge/audit.py
+@@ -0,0 +1,173 @@
++"""Durable invocation journals and exactly-once final audit completion.
++
++Task 2 of ``docs/superpowers/plans/2026-10-24-superpower-knowledge-soul.md``;
++spec section 7.
++
++Flow (spec 7.1, 7.7, 7.8):
++
++1. ``begin`` writes a durable journal row with the pre-allocated
++   ``audit_event_id``. The journal is operational recovery state; it is *not* an
++   append-only audit event.
++2. ``complete`` appends exactly one final audit event (success or failure) and
++   marks the journal complete, in one transaction. It is idempotent, so calling
++   it twice can never write a second audit event.
++3. ``recover_incomplete`` finds journals left ``in_progress`` by a crash,
++   repairs the projection once, reconciles the domain record by idempotency key,
++   and completes each journal exactly once — never duplicating a domain or audit
++   event.
++"""
++
++from __future__ import annotations
++
++import json
++from collections.abc import Callable
++from datetime import UTC, datetime
++from typing import Any, Literal
++
++from soul_knowledge.events import AuditReceipt, Invocation, InvocationJournal, InvocationOutcome
++from soul_knowledge.store import EventStore, StoreError
++
++__all__ = ["AuditLog", "UnknownInvocation"]
++
++
++class UnknownInvocation(StoreError):
++    """``complete`` was called for an invocation that has no journal."""
++
++
++def _now_iso() -> str:
++    return datetime.now(UTC).isoformat()
++
++
++class AuditLog:
++    """The write path for invocation journals and final audit events."""
++
++    def __init__(self, store: EventStore) -> None:
++        self._store = store
++
++    def begin(self, invocation: Invocation) -> InvocationJournal:
++        """Create the durable journal for *invocation*."""
++        with self._store.transaction() as conn:
++            self._store.insert_journal(conn, invocation)
++        return InvocationJournal(
++            invocation_id=invocation.invocation_id,
++            audit_event_id=invocation.audit_event_id,
++            operation=invocation.operation,
++            request_hash=invocation.request_hash,
++            actor=invocation.actor,
++            idempotency_key=invocation.idempotency_key,
++            started_at=invocation.started_at,
++            status="in_progress",
++        )
++
++    def complete(self, invocation_id: str, outcome: InvocationOutcome) -> AuditReceipt:
++        """Append exactly one final audit event for *invocation_id*."""
++        payload = outcome.model_dump(mode="json")
++        with self._store.transaction() as conn:
++            row = self._store.fetch_journal(conn, invocation_id)
++            if row is None:
++                raise UnknownInvocation(f"no journal for invocation {invocation_id!r}")
++            audit_event_id = str(row["audit_event_id"])
++            if str(row["status"]) == "complete":
++                stored = json.loads(str(row["outcome_json"]))
++                stored_status: Literal["success", "failure"] = (
++                    "success" if stored.get("status") == "success" else "failure"
++                )
++                return AuditReceipt(
++                    invocation_id=invocation_id,
++                    audit_event_id=audit_event_id,
++                    event_seq=int(row["audit_event_seq"]),
++                    status=stored_status,
++                    outcome=stored,
++                )
++            event = self._store.insert_event(
++                conn,
++                event_id=audit_event_id,
++                kind="audit",
++                event_type=str(row["operation"]),
++                knowledge_affecting=False,
++                actor=str(row["actor"]),
++                occurred_at=_now_iso(),
++                payload=payload,
++            )
++            self._store.complete_journal(conn, invocation_id, outcome=payload, audit_event_seq=event.event_seq)
++            return AuditReceipt(
++                invocation_id=invocation_id,
++                audit_event_id=audit_event_id,
++                event_seq=event.event_seq,
++                status=outcome.status,
++                outcome=payload,
++            )
++
++    def journal_outcome(self, invocation_id: str) -> dict[str, Any] | None:
++        """The stored outcome payload of a completed journal, or ``None``."""
++        raw = self._store.journal_outcome_json(invocation_id)
++        return None if raw is None else json.loads(raw)
++
++    def pending_invocations(self) -> list[InvocationJournal]:
++        """Journals still ``in_progress`` (a crash happened before completion)."""
++        journals: list[InvocationJournal] = []
++        for row in self._store.incomplete_journals():
++            journals.append(
++                InvocationJournal(
++                    invocation_id=str(row["invocation_id"]),
++                    audit_event_id=str(row["audit_event_id"]),
++                    operation=str(row["operation"]),
++                    request_hash=str(row["request_hash"]),
++                    actor=str(row["actor"]),
++                    idempotency_key=row["idempotency_key"],
++                    started_at=datetime.fromisoformat(str(row["started_at"])),
++                    status="in_progress",
++                )
++            )
++        return journals
++
++    def recover_incomplete(
++        self,
++        *,
++        projection_repair: Callable[[], None] | None = None,
++    ) -> list[AuditReceipt]:
++        """Reconcile crashed invocations, appending exactly one audit event each."""
++        rows = self._store.incomplete_journals()
++        if not rows:
++            return []
++
++        projection_error: str | None = None
++        if projection_repair is not None:
++            try:
++                projection_repair()
++            except Exception as error:  # noqa: BLE001 - any repair failure is recorded, never hidden
++                projection_error = f"PROJECTION_REPAIR_FAILED: {error}"
++
++        receipts: list[AuditReceipt] = []
++        for row in rows:
++            invocation_id = str(row["invocation_id"])
++            idempotency_key = row["idempotency_key"]
++            linked_domain_event_id: str | None = None
++            if idempotency_key is not None:
++                domain = self._store.domain_event_by_idempotency(str(idempotency_key))
++                if domain is not None:
++                    linked_domain_event_id = str(domain["event_id"])
++
++            if projection_error is not None:
++                outcome = InvocationOutcome(
++                    status="failure",
++                    error=projection_error,
++                    projection_outcome="failed",
++                    recovered=True,
++                    linked_domain_event_id=linked_domain_event_id,
++                )
++            elif linked_domain_event_id is not None:
++                outcome = InvocationOutcome(
++                    status="success",
++                    projection_outcome="repaired",
++                    recovered=True,
++                    linked_domain_event_id=linked_domain_event_id,
++                )
++            else:
++                outcome = InvocationOutcome(
++                    status="failure",
++                    error="INTERRUPTED_BEFORE_COMMIT",
++                    recovered=True,
++                )
++            receipts.append(self.complete(invocation_id, outcome))
++        return receipts
+diff --git a/src/soul_knowledge/domain.py b/src/soul_knowledge/domain.py
+new file mode 100644
+index 0000000..3048c6f
+--- /dev/null
++++ b/src/soul_knowledge/domain.py
+@@ -0,0 +1,351 @@
++"""Versioned domain schema: seven primary domains, nodes, evidence and events.
++
++Task 2 of ``docs/superpowers/plans/2026-10-24-superpower-knowledge-soul.md``;
++spec sections 6 and 9.
++
++Design rules:
++
++* Decimals only. Every scoring field is a :class:`decimal.Decimal`; a binary
++  ``float`` is refused at validation time so no IEEE-754 rounding can enter the
++  stored knowledge (spec section 9, "no binary-float conversion").
++* Provenance is mandatory. Every node and every evidence item carries a
++  ``source_version_id``; there is no default, so an import that forgets it fails
++  closed instead of persisting unversioned knowledge (spec section 13.3).
++* Relations are a closed allowlist. An unknown relation kind is a validation
++  error, not a new edge type (spec section 6).
++* Models are frozen and forbid extra fields, so a caller cannot smuggle a
++  provider/model setting into a knowledge record.
++"""
++
++from __future__ import annotations
++
++import json
++import uuid
++from collections.abc import Mapping
++from datetime import UTC, datetime
++from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
++from enum import StrEnum
++from typing import Annotated, Any
++
++from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
++
++__all__ = [
++    "DECIMAL_PRECISION",
++    "PRIMARY_DOMAINS",
++    "SCORE_QUANTUM",
++    "Event",
++    "EventKind",
++    "Evidence",
++    "LifecycleStatus",
++    "Node",
++    "NodeKind",
++    "PrimaryDomain",
++    "Relation",
++    "RelationKind",
++    "ScoreVector",
++    "canonical_json",
++    "quantize_score",
++]
++
++DECIMAL_PRECISION: int = 34
++SCORE_QUANTUM: Decimal = Decimal("1E-12")
++ZERO = Decimal(0)
++ONE = Decimal(1)
++MINUS_ONE = Decimal(-1)
++TEN = Decimal(10)
++
++
++def _to_decimal(value: object) -> Decimal:
++    """Interpret *value* as a Decimal without ever going through a binary float."""
++    if isinstance(value, bool):
++        raise ValueError("a boolean is not a decimal score")
++    if isinstance(value, float):
++        raise ValueError("binary floats are not permitted in knowledge records; pass a decimal string")
++    if isinstance(value, Decimal):
++        return value
++    if isinstance(value, int):
++        return Decimal(value)
++    if isinstance(value, str):
++        try:
++            return Decimal(value)
++        except InvalidOperation as error:  # pragma: no cover - defensive
++            raise ValueError(f"{value!r} is not a decimal") from error
++    raise ValueError(f"cannot interpret {type(value).__name__} as a Decimal")
++
++
++StrictDecimal = Annotated[Decimal, BeforeValidator(_to_decimal)]
++
++
++def quantize_score(value: Decimal) -> Decimal:
++    """Quantize a score to 12 decimal places with ``ROUND_HALF_EVEN`` (spec section 9)."""
++    return value.quantize(SCORE_QUANTUM, rounding=ROUND_HALF_EVEN)
++
++
++def canonical_json(value: object) -> str:
++    """Deterministic one-line JSON used for hashing and storage."""
++    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
++
++
++def new_id() -> str:
++    """A fresh opaque identifier (UUID4 hex)."""
++    return uuid.uuid4().hex
++
++
++def _utcnow() -> datetime:
++    return datetime.now(UTC)
++
++
++# ------------------------------------------------------------------ domains
++
++
++class PrimaryDomain(StrEnum):
++    """Exactly seven stable primary domains (spec section 6)."""
++
++    P1 = "P1"
++    P2 = "P2"
++    P3 = "P3"
++    P4 = "P4"
++    P5 = "P5"
++    P6 = "P6"
++    P7 = "P7"
++
++    @property
++    def title(self) -> str:
++        return {
++            PrimaryDomain.P1: "Pembelajaran",
++            PrimaryDomain.P2: "Gagasan",
++            PrimaryDomain.P3: "Tindakan",
++            PrimaryDomain.P4: "Keputusan",
++            PrimaryDomain.P5: "Pemikiran/Penalaran",
++            PrimaryDomain.P6: "Disiplin",
++            PrimaryDomain.P7: "Level Profesional",
++        }[self]
++
++
++PRIMARY_DOMAINS: tuple[PrimaryDomain, ...] = tuple(PrimaryDomain)
++
++
++class NodeKind(StrEnum):
++    """Position in the knowledge hierarchy (spec section 6)."""
++
++    ROOT = "root"
++    PRIMARY = "primary"
++    CHILD = "child"
++    BRANCH = "branch"
++    LEAF = "leaf"
++
++
++class LifecycleStatus(StrEnum):
++    """Lifecycle status vocabulary (spec sections 6 and 10)."""
++
++    DRAFT = "draft"
++    ACTIVE = "active"
++    MAINTAIN = "maintain"
++    OBSERVE = "observe"
++    NEEDS_IMPROVEMENT = "needs_improvement"
++    READY_TO_PROMOTE = "ready_to_promote"
++    MERGE_OR_DEDUPLICATE = "merge_or_deduplicate"
++    DEPRECATE = "deprecate"
++    SUPERSEDED = "superseded"
++    ROLLBACK = "rollback"
++
++
++class RelationKind(StrEnum):
++    """Closed allowlist of supported relations (spec section 6)."""
++
++    PARENT_OF = "parent_of"
++    DERIVED_FROM = "derived_from"
++    SUPPORTS = "supports"
++    CONTRADICTS = "contradicts"
++    CAUSES = "causes"
++    LEARNED_FROM = "learned_from"
++    APPLIED_IN = "applied_in"
++    SUPERSEDES = "supersedes"
++    DUPLICATES = "duplicates"
++    DEPENDS_ON = "depends_on"
++
++
++# -------------------------------------------------------------------- models
++
++
++class Relation(BaseModel):
++    """A directed, typed edge between two nodes with an optional validity window."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    kind: RelationKind
++    source_node_id: str = Field(min_length=1)
++    target_node_id: str = Field(min_length=1)
++    valid_from: datetime | None = None
++    valid_to: datetime | None = None
++
++
++class ScoreVector(BaseModel):
++    """P/M/E plus uncertainty, confidence and the professional level.
++
++    ``P``, ``M`` and ``E`` remain separately visible (spec section 9); nothing
++    here is a composite score.
++    """
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    p: StrictDecimal = Field(default=ZERO, ge=ZERO, le=ONE)
++    m: StrictDecimal = Field(default=ZERO, ge=ZERO, le=ONE)
++    e: StrictDecimal = Field(default=ZERO, ge=ZERO, le=ONE)
++    uncertainty: StrictDecimal = Field(default=ONE, ge=ZERO, le=ONE)
++    confidence: StrictDecimal = Field(default=ZERO, ge=ZERO, le=ONE)
++    professional_level: int = Field(default=1, ge=1, le=5)
++    selected_m_bin: str | None = None
++
++    @classmethod
++    def zero(cls) -> ScoreVector:
++        """The zero-evidence vector: ``P=M=E=0``, uncertainty 1, level 1 (spec section 9)."""
++        return cls()
++
++    def quantized(self) -> dict[str, str]:
++        """The 12-decimal serialization of the score fields."""
++        return {
++            "p": str(quantize_score(self.p)),
++            "m": str(quantize_score(self.m)),
++            "e": str(quantize_score(self.e)),
++            "uncertainty": str(quantize_score(self.uncertainty)),
++            "confidence": str(quantize_score(self.confidence)),
++        }
++
++
++class Evidence(BaseModel):
++    """One scored observation with full provenance (spec section 9)."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    evidence_id: str = Field(min_length=1)
++    node_id: str = Field(min_length=1)
++    source_version_id: str = Field(min_length=1)
++    source_uri: str = Field(min_length=1)
++    observed_at: datetime
++    context_tags: tuple[str, ...] = ()
++    independence_key: str = Field(min_length=1)
++    outcome: StrictDecimal = Field(ge=MINUS_ONE, le=ONE)
++    correctness: StrictDecimal = Field(ge=ZERO, le=ONE)
++    reliability: StrictDecimal = Field(ge=ZERO, le=ONE)
++    reproducibility: StrictDecimal = Field(ge=ZERO, le=ONE)
++    scope_fit: StrictDecimal = Field(ge=ZERO, le=ONE)
++    successful_use: StrictDecimal = Field(ge=ZERO, le=ONE)
++    task_coverage: StrictDecimal = Field(ge=ZERO, le=ONE)
++    quality_at_use: StrictDecimal = Field(ge=ZERO, le=ONE)
++    contradiction: StrictDecimal = Field(ge=ZERO, le=ONE)
++    utilization_u: StrictDecimal
++    latency_ms: int = Field(gt=0)
++    compute_ms: int = Field(gt=0)
++    output_chars: int = Field(ge=0)
++
++    @field_validator("utilization_u")
++    @classmethod
++    def _utilization_is_a_bin(cls, value: Decimal) -> Decimal:
++        scaled = value * TEN
++        if scaled != scaled.to_integral_value() or not (ONE <= scaled <= TEN):
++            raise ValueError("utilization_u must be one of 0.1, 0.2, ..., 1.0")
++        return value
++
++    @field_validator("observed_at")
++    @classmethod
++    def _observed_at_is_timezone_aware(cls, value: datetime) -> datetime:
++        if value.tzinfo is None:
++            raise ValueError("observed_at must be timezone-aware UTC")
++        return value
++
++
++class Node(BaseModel):
++    """One immutable node revision (spec section 6)."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    node_id: str = Field(min_length=1)
++    parent_id: str | None = None
++    kind: NodeKind = NodeKind.LEAF
++    domain: PrimaryDomain
++    payload: Mapping[str, Any] = Field(default_factory=dict)
++    summary: str = ""
++    provenance: tuple[str, ...] = ()
++    context_tags: tuple[str, ...] = ()
++    scope: str = ""
++    created_at: datetime = Field(default_factory=_utcnow)
++    updated_at: datetime = Field(default_factory=_utcnow)
++    last_used_at: datetime | None = None
++    evidence_ids: tuple[str, ...] = ()
++    plus: tuple[str, ...] = ()
++    minus: tuple[str, ...] = ()
++    scores: ScoreVector = Field(default_factory=ScoreVector.zero)
++    lifecycle_status: LifecycleStatus = LifecycleStatus.ACTIVE
++    relations: tuple[Relation, ...] = ()
++    version: int = Field(default=1, ge=1)
++    source_version_id: str = Field(min_length=1)
++
++    @model_validator(mode="before")
++    @classmethod
++    def _fold_professional_level(cls, data: object) -> object:
++        """Accept ``professional_level`` as sugar for ``scores.professional_level``."""
++        if isinstance(data, Mapping) and "professional_level" in data:
++            mutable = dict(data)
++            level = mutable.pop("professional_level")
++            scores = mutable.get("scores")
++            if isinstance(scores, ScoreVector):
++                mutable["scores"] = scores.model_copy(update={"professional_level": level})
++            else:
++                merged = dict(scores) if isinstance(scores, Mapping) else {}
++                merged["professional_level"] = level
++                mutable["scores"] = merged
++            return mutable
++        return data
++
++    @property
++    def professional_level(self) -> int:
++        return self.scores.professional_level
++
++
++class EventKind(StrEnum):
++    """Immutable domain facts."""
++
++    NODE_UPSERT = "node.upsert"
++    NODE_RETIRE = "node.retire"
++    EVIDENCE_APPEND = "evidence.append"
++    RELATION_ADD = "relation.add"
++    ADMIN = "admin"
++
++
++class Event(BaseModel):
++    """A single immutable domain fact about one node.
++
++    Only knowledge-affecting events receive a ``knowledge_seq``; an event with
++    ``knowledge_affecting=False`` (administrative/relearn/backup records) shares
++    the global ``event_seq`` but never moves the knowledge watermark.
++    """
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    event_id: str = Field(default_factory=new_id, min_length=1)
++    kind: EventKind
++    node_id: str = Field(min_length=1)
++    domain: PrimaryDomain
++    node: Node | None = None
++    evidence: Evidence | None = None
++    relation: Relation | None = None
++    source_version_id: str | None = None
++    actor: str = "operator"
++    occurred_at: datetime = Field(default_factory=_utcnow)
++    knowledge_affecting: bool = True
++    payload: Mapping[str, Any] = Field(default_factory=dict)
++
++    @model_validator(mode="after")
++    def _payload_matches_the_kind(self) -> Event:
++        if self.kind is EventKind.NODE_UPSERT and self.node is None:
++            raise ValueError("a node.upsert event requires a node payload")
++        if self.kind is EventKind.EVIDENCE_APPEND and self.evidence is None:
++            raise ValueError("an evidence.append event requires an evidence payload")
++        if self.kind is EventKind.RELATION_ADD and self.relation is None:
++            raise ValueError("a relation.add event requires a relation payload")
++        if self.node is not None and self.node.node_id != self.node_id:
++            raise ValueError("event node_id must match the embedded node's node_id")
++        if self.evidence is not None and self.evidence.node_id != self.node_id:
++            raise ValueError("event node_id must match the embedded evidence's node_id")
++        return self
+diff --git a/src/soul_knowledge/events.py b/src/soul_knowledge/events.py
+new file mode 100644
+index 0000000..11339cb
+--- /dev/null
++++ b/src/soul_knowledge/events.py
+@@ -0,0 +1,157 @@
++"""Audit and mutation receipts, invocation contracts and chain reports.
++
++Task 2 of ``docs/superpowers/plans/2026-10-24-superpower-knowledge-soul.md``;
++spec sections 7 and 13.3.
++
++These are the *value objects* the store returns. They never carry provider or
++model configuration: a mutation response exposes the original domain fields, the
++new per-invocation audit identifier, the final audit ``event_seq``, the active
++projection version and the source knowledge high-water mark (spec section 7.9).
++"""
++
++from __future__ import annotations
++
++from collections.abc import Mapping
++from datetime import UTC, datetime
++from typing import Any, Literal
++
++from pydantic import BaseModel, ConfigDict, Field
++
++from soul_knowledge.domain import new_id
++
++__all__ = [
++    "AuditReceipt",
++    "ChainReport",
++    "DomainReceipt",
++    "Invocation",
++    "InvocationJournal",
++    "InvocationOutcome",
++    "WriteReceipt",
++]
++
++
++class DomainReceipt(BaseModel):
++    """The immutable result of one domain mutation.
++
++    On an idempotent replay the original ``domain_event_id``, ``event_seq``,
++    ``node_version`` and ``knowledge_seq`` are preserved and the knowledge
++    watermark never moves (spec section 7, "Idempotent retry").
++    """
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    domain_event_id: str
++    event_seq: int
++    node_version: int
++    knowledge_seq: int | None
++    idempotent_replay: bool
++
++
++class AuditReceipt(BaseModel):
++    """The single final audit record of one valid invocation."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    invocation_id: str
++    audit_event_id: str
++    event_seq: int
++    status: Literal["success", "failure"]
++    outcome: Mapping[str, Any] = Field(default_factory=dict)
++
++
++class WriteReceipt(BaseModel):
++    """A mutation response binding the domain result to its audit and projection."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    domain_event_id: str
++    event_seq: int
++    node_version: int
++    knowledge_seq: int | None
++    idempotent_replay: bool
++    audit_event_id: str
++    audit_event_seq: int
++    projection_version: str | None
++    source_knowledge_high_watermark: int
++
++
++class ChainReport(BaseModel):
++    """The result of re-deriving the event hash chain."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    ok: bool
++    checked: int
++    first_bad_seq: int | None = None
++
++
++class Invocation(BaseModel):
++    """The durable identity of one tool invocation, allocated before validation.
++
++    ``audit_event_id`` is allocated here and identifies the single final audit
++    event written on completion (spec section 7.1/7.7).
++    """
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    invocation_id: str
++    audit_event_id: str
++    operation: str
++    request_hash: str
++    actor: str = "operator"
++    idempotency_key: str | None = None
++    started_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
++
++    @classmethod
++    def create(
++        cls,
++        operation: str,
++        request_hash: str,
++        actor: str = "operator",
++        *,
++        idempotency_key: str | None = None,
++        started_at: datetime | None = None,
++    ) -> Invocation:
++        return cls(
++            invocation_id=new_id(),
++            audit_event_id=new_id(),
++            operation=operation,
++            request_hash=request_hash,
++            actor=actor,
++            idempotency_key=idempotency_key,
++            started_at=started_at or datetime.now(UTC),
++        )
++
++
++class InvocationOutcome(BaseModel):
++    """The recorded outcome of an invocation (success or failure).
++
++    ``linked_domain_event_id`` links an idempotent retry, a crash-recovery pass
++    or a validation failure to the domain result it refers to (spec section 7).
++    """
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    status: Literal["success", "failure"]
++    result_references: Mapping[str, Any] = Field(default_factory=dict)
++    error: str | None = None
++    projection_outcome: str | None = None
++    duration_ms: int = 0
++    correlation_id: str | None = None
++    linked_domain_event_id: str | None = None
++    recovered: bool = False
++
++
++class InvocationJournal(BaseModel):
++    """Operational recovery state for one invocation; not an audit event."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    invocation_id: str
++    audit_event_id: str
++    operation: str
++    request_hash: str
++    actor: str
++    idempotency_key: str | None
++    started_at: datetime
++    status: Literal["in_progress", "complete"]
+diff --git a/src/soul_knowledge/migrations/0001_initial.sql b/src/soul_knowledge/migrations/0001_initial.sql
+new file mode 100644
+index 0000000..112c89b
+--- /dev/null
++++ b/src/soul_knowledge/migrations/0001_initial.sql
+@@ -0,0 +1,164 @@
++-- 0001_initial.sql — immutable event store, revisions, journals and source registry.
++-- Task 2 of docs/superpowers/plans/2026-10-24-superpower-knowledge-soul.md; spec sections 7 and 13.3.
++--
++-- Append-only tables (event_log, node_revision, evidence, node_relation) are
++-- protected by BEFORE UPDATE / BEFORE DELETE triggers that RAISE(ABORT): history
++-- may only ever grow. A completed invocation journal row is likewise immutable.
++-- The whole file is idempotent so it can be re-applied on every connection.
++
++CREATE TABLE IF NOT EXISTS schema_migration (
++    version INTEGER PRIMARY KEY,
++    name TEXT NOT NULL,
++    applied_at TEXT NOT NULL
++);
++
++CREATE TABLE IF NOT EXISTS system_state (
++    key TEXT PRIMARY KEY,
++    value TEXT NOT NULL,
++    updated_at TEXT NOT NULL
++);
++
++-- Global event log: domain and audit events share one monotonic event_seq.
++-- Only knowledge-affecting events receive a knowledge_seq.
++CREATE TABLE IF NOT EXISTS event_log (
++    event_seq INTEGER PRIMARY KEY AUTOINCREMENT,
++    event_id TEXT NOT NULL UNIQUE,
++    kind TEXT NOT NULL CHECK (kind IN ('domain', 'audit')),
++    event_type TEXT NOT NULL,
++    knowledge_affecting INTEGER NOT NULL CHECK (knowledge_affecting IN (0, 1)),
++    knowledge_seq INTEGER,
++    node_id TEXT,
++    domain TEXT,
++    source_version_id TEXT,
++    node_version INTEGER,
++    actor TEXT NOT NULL,
++    occurred_at TEXT NOT NULL,
++    recorded_at TEXT NOT NULL,
++    payload_json TEXT NOT NULL,
++    prev_event_hash TEXT,
++    event_hash TEXT NOT NULL,
++    idempotency_key TEXT
++);
++CREATE UNIQUE INDEX IF NOT EXISTS event_log_idempotency
++    ON event_log (idempotency_key) WHERE idempotency_key IS NOT NULL;
++CREATE INDEX IF NOT EXISTS event_log_knowledge_seq ON event_log (knowledge_seq);
++CREATE INDEX IF NOT EXISTS event_log_kind ON event_log (kind);
++
++CREATE TRIGGER IF NOT EXISTS event_log_no_update
++    BEFORE UPDATE ON event_log BEGIN SELECT RAISE(ABORT, 'event_log is append-only'); END;
++CREATE TRIGGER IF NOT EXISTS event_log_no_delete
++    BEFORE DELETE ON event_log BEGIN SELECT RAISE(ABORT, 'event_log is append-only'); END;
++
++-- Immutable node revisions: one row per version, never rewritten.
++CREATE TABLE IF NOT EXISTS node_revision (
++    node_id TEXT NOT NULL,
++    version INTEGER NOT NULL CHECK (version >= 1),
++    domain TEXT NOT NULL,
++    kind TEXT NOT NULL,
++    parent_id TEXT,
++    lifecycle_status TEXT NOT NULL,
++    source_version_id TEXT NOT NULL,
++    created_at TEXT NOT NULL,
++    event_seq INTEGER NOT NULL,
++    payload_json TEXT NOT NULL,
++    PRIMARY KEY (node_id, version)
++);
++CREATE INDEX IF NOT EXISTS node_revision_source_version ON node_revision (source_version_id);
++
++CREATE TRIGGER IF NOT EXISTS node_revision_no_update
++    BEFORE UPDATE ON node_revision BEGIN SELECT RAISE(ABORT, 'node revisions are immutable'); END;
++CREATE TRIGGER IF NOT EXISTS node_revision_no_delete
++    BEFORE DELETE ON node_revision BEGIN SELECT RAISE(ABORT, 'node revisions are immutable'); END;
++
++-- Evidence items, each scoped to a source version.
++CREATE TABLE IF NOT EXISTS evidence (
++    evidence_id TEXT PRIMARY KEY,
++    node_id TEXT NOT NULL,
++    source_version_id TEXT NOT NULL,
++    source_uri TEXT NOT NULL,
++    observed_at TEXT NOT NULL,
++    event_seq INTEGER NOT NULL,
++    payload_json TEXT NOT NULL
++);
++CREATE INDEX IF NOT EXISTS evidence_node ON evidence (node_id);
++CREATE INDEX IF NOT EXISTS evidence_source_version ON evidence (source_version_id);
++
++CREATE TRIGGER IF NOT EXISTS evidence_no_update
++    BEFORE UPDATE ON evidence BEGIN SELECT RAISE(ABORT, 'evidence is append-only'); END;
++CREATE TRIGGER IF NOT EXISTS evidence_no_delete
++    BEFORE DELETE ON evidence BEGIN SELECT RAISE(ABORT, 'evidence is append-only'); END;
++
++-- Typed relations. Supersession and deletion are relations here, never deletions.
++CREATE TABLE IF NOT EXISTS node_relation (
++    relation_seq INTEGER PRIMARY KEY AUTOINCREMENT,
++    event_seq INTEGER NOT NULL,
++    source_node_id TEXT NOT NULL,
++    target_node_id TEXT NOT NULL,
++    relation TEXT NOT NULL,
++    valid_from TEXT,
++    valid_to TEXT
++);
++CREATE INDEX IF NOT EXISTS node_relation_source ON node_relation (source_node_id);
++CREATE INDEX IF NOT EXISTS node_relation_target ON node_relation (target_node_id);
++
++CREATE TRIGGER IF NOT EXISTS node_relation_no_update
++    BEFORE UPDATE ON node_relation BEGIN SELECT RAISE(ABORT, 'relations are append-only'); END;
++CREATE TRIGGER IF NOT EXISTS node_relation_no_delete
++    BEFORE DELETE ON node_relation BEGIN SELECT RAISE(ABORT, 'relations are append-only'); END;
++
++-- Durable invocation journals: operational recovery state, not an audit event.
++CREATE TABLE IF NOT EXISTS invocation_journal (
++    invocation_id TEXT PRIMARY KEY,
++    audit_event_id TEXT NOT NULL,
++    operation TEXT NOT NULL,
++    request_hash TEXT NOT NULL,
++    actor TEXT NOT NULL,
++    idempotency_key TEXT,
++    started_at TEXT NOT NULL,
++    status TEXT NOT NULL CHECK (status IN ('in_progress', 'complete')),
++    completed_at TEXT,
++    outcome_json TEXT,
++    audit_event_seq INTEGER
++);
++CREATE INDEX IF NOT EXISTS invocation_journal_status ON invocation_journal (status);
++CREATE INDEX IF NOT EXISTS invocation_journal_idempotency ON invocation_journal (idempotency_key);
++
++CREATE TRIGGER IF NOT EXISTS invocation_journal_complete_is_immutable
++    BEFORE UPDATE ON invocation_journal
++    WHEN OLD.status = 'complete'
++    BEGIN SELECT RAISE(ABORT, 'a completed invocation journal is immutable'); END;
++
++-- Hash-based source-version registry. Version identity is the fingerprint; rows
++-- are retained (SUPERSEDED/DELETED) and never deleted.
++CREATE TABLE IF NOT EXISTS source_version (
++    source_version_id TEXT PRIMARY KEY,
++    source_id TEXT NOT NULL,
++    source_uri TEXT NOT NULL,
++    content_sha256 TEXT NOT NULL,
++    manifest_hash TEXT NOT NULL,
++    fingerprint TEXT NOT NULL,
++    byte_length INTEGER NOT NULL,
++    char_length INTEGER NOT NULL,
++    line_count INTEGER NOT NULL,
++    file_count INTEGER NOT NULL,
++    observed_at TEXT NOT NULL,
++    parser_version TEXT NOT NULL,
++    normalization_version TEXT NOT NULL,
++    engine_version TEXT NOT NULL,
++    scoring_contract_version TEXT NOT NULL,
++    source_state TEXT NOT NULL CHECK (source_state IN ('CURRENT', 'SUPERSEDED', 'DELETED')),
++    superseded_by TEXT,
++    manifest_json TEXT NOT NULL
++);
++CREATE UNIQUE INDEX IF NOT EXISTS source_version_fingerprint
++    ON source_version (source_id, fingerprint);
++CREATE INDEX IF NOT EXISTS source_version_state ON source_version (source_id, source_state);
++
++CREATE TABLE IF NOT EXISTS relearn_offer (
++    offer_id TEXT PRIMARY KEY,
++    detected_at TEXT NOT NULL,
++    previous_source_version_id TEXT,
++    current_source_version_id TEXT NOT NULL,
++    payload_json TEXT NOT NULL
++);
++CREATE INDEX IF NOT EXISTS relearn_offer_current ON relearn_offer (current_source_version_id);
+\ No newline at end of file
+diff --git a/src/soul_knowledge/source_registry.py b/src/soul_knowledge/source_registry.py
+new file mode 100644
+index 0000000..7621b36
+--- /dev/null
++++ b/src/soul_knowledge/source_registry.py
+@@ -0,0 +1,458 @@
++"""Hash-based source-version registry and deterministic relearn offers.
++
++Task 2 of ``docs/superpowers/plans/2026-10-24-superpower-knowledge-soul.md``;
++spec section 13.3.
++
++Version identity is **content hash**, never mtime. ``observe`` records a
++``source_version`` row keyed by a fingerprint over the content hash, the
++per-file manifest hash, and the parser/normalization/engine/scoring versions.
++``detect_change`` never selects a mode: when the source changes (or a
++compatibility version changes) it emits a deterministic :class:`RelearnOffer`,
++sets ``RELEARN_PENDING``, and leaves the RESET/ACCUMULATE choice to the
++operator. Supersession and deletion are recorded states on retained rows, never
++physical deletion.
++
++Every node and evidence item carries the ``source_version_id`` produced here
++(see :mod:`soul_knowledge.domain`).
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import sqlite3
++from collections.abc import Mapping
++from datetime import UTC, datetime, timedelta
++from enum import StrEnum
++from pathlib import Path
++from typing import Any, Literal
++
++from pydantic import BaseModel, ConfigDict, Field
++
++from soul_knowledge.domain import canonical_json, new_id
++from soul_knowledge.store import EventStore
++
++__all__ = [
++    "RELEARN_PENDING",
++    "Compatibility",
++    "ManifestDiff",
++    "ParserVersions",
++    "RelearnOffer",
++    "SourceFileEntry",
++    "SourceKind",
++    "SourceRegistry",
++    "SourceState",
++    "SourceVersion",
++]
++
++RELEARN_PENDING = "RELEARN_PENDING"
++_DEFAULT_PARSER_BUFFER = timedelta(days=1)
++
++
++class SourceKind(StrEnum):
++    """The three source kinds the registry understands (spec 13.3)."""
++
++    SOUL_MD = "SOUL_MD"
++    SOUL_CORPUS = "SOUL_CORPUS"
++    OPERATOR_IMPORT = "OPERATOR_IMPORT"
++
++
++class SourceState(StrEnum):
++    """Retention state of a source version; nothing is ever deleted."""
++
++    CURRENT = "CURRENT"
++    SUPERSEDED = "SUPERSEDED"
++    DELETED = "DELETED"
++
++
++class ParserVersions(BaseModel):
++    """The version set that changes the meaning of already-imported nodes."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    parser_version: str
++    normalization_version: str
++    engine_version: str
++    scoring_contract_version: str
++
++
++class SourceFileEntry(BaseModel):
++    """One file inside a source version."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    path: str
++    sha256: str
++    byte_length: int
++    line_count: int
++
++
++class SourceVersion(BaseModel):
++    """An immutable, hash-identified snapshot of a source."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    source_version_id: str
++    source_id: SourceKind
++    source_uri: str
++    content_sha256: str
++    manifest_hash: str
++    fingerprint: str
++    byte_length: int
++    char_length: int
++    line_count: int
++    file_count: int
++    observed_at: datetime
++    parser_version: str
++    normalization_version: str
++    engine_version: str
++    scoring_contract_version: str
++    source_state: SourceState
++    superseded_by: str | None = None
++    file_manifest: tuple[SourceFileEntry, ...] = ()
++
++
++class Compatibility(BaseModel):
++    """Which compatibility versions changed relative to the previous version."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    parser_version_changed: bool = False
++    normalization_version_changed: bool = False
++    scoring_contract_version_changed: bool = False
++    engine_version_changed: bool = False
++
++
++class ManifestDiff(BaseModel):
++    """The deterministic file-level diff between two source versions."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    added: tuple[str, ...] = ()
++    changed: tuple[str, ...] = ()
++    removed: tuple[str, ...] = ()
++    unchanged_count: int = 0
++
++
++class RelearnOffer(BaseModel):
++    """A deterministic offer to relearn; it never selects a mode."""
++
++    model_config = ConfigDict(frozen=True, extra="forbid")
++
++    offer_id: str = Field(default_factory=new_id)
++    detected_at: datetime
++    previous_source_version_id: str | None
++    current_source_version_id: str
++    compatibility: Compatibility = Field(default_factory=Compatibility)
++    diff: ManifestDiff = Field(default_factory=ManifestDiff)
++    reset_preview: Mapping[str, Any] = Field(default_factory=dict)
++    accumulate_preview: Mapping[str, Any] = Field(default_factory=dict)
++    mode_options: tuple[Literal["RESET", "ACCUMULATE"], ...] = ("RESET", "ACCUMULATE")
++    default_action: Literal["NONE"] = "NONE"
++    requires_operator_decision: bool = True
++    selected_mode: Literal["RESET", "ACCUMULATE"] | None = None
++    offer_expires_at: datetime | None = None
++
++
++def _utcnow() -> datetime:
++    return datetime.now(UTC)
++
++
++def _sha256(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++class SourceRegistry:
++    """Reads the filesystem, records source versions and emits relearn offers."""
++
++    def __init__(self, store: EventStore) -> None:
++        self._store = store
++
++    # -------------------------------------------------------------- observing
++
++    def _scan(self, path: Path, kind: SourceKind) -> tuple[list[SourceFileEntry], bytes, int]:
++        """Return per-file entries (sorted by path), concatenated bytes and char length."""
++        if kind is SourceKind.SOUL_CORPUS or path.is_dir():
++            targets = sorted((item for item in path.rglob("*") if item.is_file()), key=lambda item: item.as_posix())
++            entries_root = path
++        else:
++            targets = [path]
++            entries_root = path.parent
++        entries: list[SourceFileEntry] = []
++        concatenated = bytearray()
++        char_length = 0
++        for target in targets:
++            raw = target.read_bytes()
++            text = raw.decode("utf-8")
++            entries.append(
++                SourceFileEntry(
++                    path=target.relative_to(entries_root).as_posix(),
++                    sha256=_sha256(raw),
++                    byte_length=len(raw),
++                    line_count=len(text.splitlines()),
++                )
++            )
++            concatenated.extend(raw)
++            char_length += len(text)
++        return entries, bytes(concatenated), char_length
++
++    def _fingerprint(
++        self,
++        kind: SourceKind,
++        entries: list[SourceFileEntry],
++        concatenated: bytes,
++        parser_versions: ParserVersions,
++    ) -> tuple[str, str, str]:
++        """Return ``(content_sha256, manifest_hash, fingerprint)``."""
++        manifest = hashlib.sha256()
++        for entry in sorted(entries, key=lambda item: item.path):
++            manifest.update(f"{entry.path}\0{entry.sha256}\n".encode())
++        manifest_hash = manifest.hexdigest()
++        content_sha256 = _sha256(concatenated)
++        fingerprint = _sha256(
++            canonical_json(
++                {
++                    "source_id": kind.value,
++                    "content_sha256": content_sha256,
++                    "manifest_hash": manifest_hash,
++                    "parser_version": parser_versions.parser_version,
++                    "normalization_version": parser_versions.normalization_version,
++                    "engine_version": parser_versions.engine_version,
++                    "scoring_contract_version": parser_versions.scoring_contract_version,
++                }
++            ).encode()
++        )
++        return content_sha256, manifest_hash, fingerprint
++
++    def _build(self, path: Path, kind: SourceKind, parser_versions: ParserVersions) -> SourceVersion:
++        """Compute (but do not persist) the hash-identified version of *path*."""
++        entries, concatenated, char_length = self._scan(path, kind)
++        content_sha256, manifest_hash, fingerprint = self._fingerprint(kind, entries, concatenated, parser_versions)
++        return SourceVersion(
++            source_version_id=f"sv_{fingerprint}",
++            source_id=kind,
++            source_uri=str(path),
++            content_sha256=content_sha256,
++            manifest_hash=manifest_hash,
++            fingerprint=fingerprint,
++            byte_length=sum(entry.byte_length for entry in entries),
++            char_length=char_length,
++            line_count=sum(entry.line_count for entry in entries),
++            file_count=len(entries),
++            observed_at=_utcnow(),
++            parser_version=parser_versions.parser_version,
++            normalization_version=parser_versions.normalization_version,
++            engine_version=parser_versions.engine_version,
++            scoring_contract_version=parser_versions.scoring_contract_version,
++            source_state=SourceState.CURRENT,
++            file_manifest=tuple(entries),
++        )
++
++    def _insert_version(self, conn: sqlite3.Connection, version: SourceVersion) -> None:
++        conn.execute(
++            "INSERT OR IGNORE INTO source_version (source_version_id, source_id, source_uri, content_sha256, "
++            "manifest_hash, fingerprint, byte_length, char_length, line_count, file_count, observed_at, "
++            "parser_version, normalization_version, engine_version, scoring_contract_version, source_state, "
++            "superseded_by, manifest_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
++            (
++                version.source_version_id,
++                version.source_id.value,
++                version.source_uri,
++                version.content_sha256,
++                version.manifest_hash,
++                version.fingerprint,
++                version.byte_length,
++                version.char_length,
++                version.line_count,
++                version.file_count,
++                version.observed_at.isoformat(),
++                version.parser_version,
++                version.normalization_version,
++                version.engine_version,
++                version.scoring_contract_version,
++                version.source_state.value,
++                version.superseded_by,
++                canonical_json([entry.model_dump(mode="json") for entry in version.file_manifest]),
++            ),
++        )
++
++    def _existing(self, conn: sqlite3.Connection, kind: SourceKind, fingerprint: str) -> sqlite3.Row | None:
++        return conn.execute(
++            "SELECT * FROM source_version WHERE source_id = ? AND fingerprint = ?",
++            (kind.value, fingerprint),
++        ).fetchone()
++
++    def observe(self, path: str | Path, kind: SourceKind, parser_versions: ParserVersions) -> SourceVersion:
++        """Record (or return) the hash-identified version of *path*."""
++        version = self._build(Path(path), kind, parser_versions)
++        with self._store.transaction() as conn:
++            existing = self._existing(conn, kind, version.fingerprint)
++            if existing is not None:
++                return _row_to_source_version(existing)
++            self._insert_version(conn, version)
++        return version
++
++    # ------------------------------------------------------------- retention
++
++    def active(self, source_id: SourceKind | None = None) -> SourceVersion | None:
++        """The latest ``CURRENT`` version, optionally scoped to one source kind."""
++        with self._store.read() as conn:
++            if source_id is None:
++                row = conn.execute(
++                    "SELECT * FROM source_version WHERE source_state = 'CURRENT' ORDER BY rowid DESC LIMIT 1"
++                ).fetchone()
++            else:
++                row = conn.execute(
++                    "SELECT * FROM source_version WHERE source_state = 'CURRENT' AND source_id = ? "
++                    "ORDER BY rowid DESC LIMIT 1",
++                    (source_id.value,),
++                ).fetchone()
++        return None if row is None else _row_to_source_version(row)
++
++    def supersede(self, source_version_id: str, superseded_by: str) -> SourceVersion:
++        """Mark an old version superseded by a new one (retention, never deletion)."""
++        with self._store.transaction() as conn:
++            conn.execute(
++                "UPDATE source_version SET source_state = 'SUPERSEDED', superseded_by = ? WHERE source_version_id = ?",
++                (superseded_by, source_version_id),
++            )
++            row = conn.execute(
++                "SELECT * FROM source_version WHERE source_version_id = ?", (source_version_id,)
++            ).fetchone()
++        if row is None:  # pragma: no cover - defensive
++            raise KeyError(source_version_id)
++        return _row_to_source_version(row)
++
++    def mark_deleted(self, source_version_id: str) -> SourceVersion:
++        """Mark a version deleted while retaining the row for audit."""
++        with self._store.transaction() as conn:
++            conn.execute(
++                "UPDATE source_version SET source_state = 'DELETED' WHERE source_version_id = ?",
++                (source_version_id,),
++            )
++            row = conn.execute(
++                "SELECT * FROM source_version WHERE source_version_id = ?", (source_version_id,)
++            ).fetchone()
++        if row is None:  # pragma: no cover - defensive
++            raise KeyError(source_version_id)
++        return _row_to_source_version(row)
++
++    # --------------------------------------------------------- change detect
++
++    def relearn_state(self) -> str | None:
++        """The stored relearn state (``RELEARN_PENDING``) or ``None``."""
++        with self._store.read() as conn:
++            row = conn.execute("SELECT value FROM system_state WHERE key = 'relearn_state'").fetchone()
++        return None if row is None else str(row["value"])
++
++    def _write_state(self, conn: sqlite3.Connection, key: str, value: str) -> None:
++        conn.execute(
++            "INSERT INTO system_state (key, value, updated_at) VALUES (?, ?, ?) "
++            "ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
++            (key, value, _utcnow().isoformat()),
++        )
++
++    def detect_change(
++        self,
++        path: str | Path,
++        kind: SourceKind,
++        parser_versions: ParserVersions,
++    ) -> RelearnOffer | None:
++        """Emit a deterministic relearn offer when the source fingerprint changed."""
++        candidate = self._build(Path(path), kind, parser_versions)
++        previous = self.active(kind)
++        if previous is None:
++            with self._store.transaction() as conn:
++                self._insert_version(conn, candidate)
++            return None
++        if previous.fingerprint == candidate.fingerprint:
++            return None
++
++        diff = _diff(previous.file_manifest, candidate.file_manifest)
++        compatibility = Compatibility(
++            parser_version_changed=previous.parser_version != parser_versions.parser_version,
++            normalization_version_changed=previous.normalization_version != parser_versions.normalization_version,
++            scoring_contract_version_changed=(
++                previous.scoring_contract_version != parser_versions.scoring_contract_version
++            ),
++            engine_version_changed=previous.engine_version != parser_versions.engine_version,
++        )
++        detected_at = _utcnow()
++        offer = RelearnOffer(
++            detected_at=detected_at,
++            previous_source_version_id=previous.source_version_id,
++            current_source_version_id=candidate.source_version_id,
++            compatibility=compatibility,
++            diff=diff,
++            reset_preview={
++                "nodes_created": candidate.file_count,
++                "nodes_reused": 0,
++                "evidence_carried": 0,
++                "evidence_quarantined": 0,
++                "scores_recomputed_from_zero": True,
++            },
++            accumulate_preview={
++                "nodes_reused": diff.unchanged_count,
++                "nodes_new": len(diff.added),
++                "nodes_superseded": len(diff.changed),
++                "nodes_contested": 0,
++                "evidence_revalidated": 0,
++                "evidence_quarantined": 0,
++                "unmapped_evidence": 0,
++            },
++            offer_expires_at=detected_at + _DEFAULT_PARSER_BUFFER,
++        )
++        # One transaction: the new source version, the offer and RELEARN_PENDING
++        # land together, so a crash cannot record a changed source with no offer.
++        with self._store.transaction() as conn:
++            if self._existing(conn, kind, candidate.fingerprint) is None:
++                self._insert_version(conn, candidate)
++            conn.execute(
++                "INSERT INTO relearn_offer (offer_id, detected_at, previous_source_version_id, "
++                "current_source_version_id, payload_json) VALUES (?, ?, ?, ?, ?)",
++                (
++                    offer.offer_id,
++                    detected_at.isoformat(),
++                    offer.previous_source_version_id,
++                    offer.current_source_version_id,
++                    canonical_json(offer.model_dump(mode="json")),
++                ),
++            )
++            self._write_state(conn, "relearn_state", RELEARN_PENDING)
++        return offer
++
++
++def _diff(previous: tuple[SourceFileEntry, ...], current: tuple[SourceFileEntry, ...]) -> ManifestDiff:
++    old = {entry.path: entry.sha256 for entry in previous}
++    new = {entry.path: entry.sha256 for entry in current}
++    shared = set(old) & set(new)
++    return ManifestDiff(
++        added=tuple(sorted(set(new) - set(old))),
++        changed=tuple(sorted(path for path in shared if old[path] != new[path])),
++        removed=tuple(sorted(set(old) - set(new))),
++        unchanged_count=len([path for path in shared if old[path] == new[path]]),
++    )
++
++
++def _row_to_source_version(row: sqlite3.Row) -> SourceVersion:
++    manifest = [SourceFileEntry.model_validate(item) for item in json.loads(str(row["manifest_json"]))]
++    return SourceVersion(
++        source_version_id=str(row["source_version_id"]),
++        source_id=SourceKind(str(row["source_id"])),
++        source_uri=str(row["source_uri"]),
++        content_sha256=str(row["content_sha256"]),
++        manifest_hash=str(row["manifest_hash"]),
++        fingerprint=str(row["fingerprint"]),
++        byte_length=int(row["byte_length"]),
++        char_length=int(row["char_length"]),
++        line_count=int(row["line_count"]),
++        file_count=int(row["file_count"]),
++        observed_at=datetime.fromisoformat(str(row["observed_at"])),
++        parser_version=str(row["parser_version"]),
++        normalization_version=str(row["normalization_version"]),
++        engine_version=str(row["engine_version"]),
++        scoring_contract_version=str(row["scoring_contract_version"]),
++        source_state=SourceState(str(row["source_state"])),
++        superseded_by=row["superseded_by"],
++        file_manifest=tuple(manifest),
++    )
+diff --git a/src/soul_knowledge/store.py b/src/soul_knowledge/store.py
+new file mode 100644
+index 0000000..96686e8
+--- /dev/null
++++ b/src/soul_knowledge/store.py
+@@ -0,0 +1,665 @@
++"""Immutable SQLite event store, revision history and watermarks.
++
++Task 2 of ``docs/superpowers/plans/2026-10-24-superpower-knowledge-soul.md``;
++spec section 7 and ADR 0002.
++
++The store is the single source of truth. It is deliberately small and
++unforgiving:
++
++* Every write runs inside one ``BEGIN IMMEDIATE`` transaction, so a single
++  writer is serialized while WAL lets many readers proceed concurrently.
++* ``event_log`` is append-only and carries a SHA-256 chain over every event
++  (``prev_event_hash`` -> ``event_hash``); ``verify_chain`` re-derives it.
++* Domain mutations deduplicate on ``idempotency_key`` and honour
++  ``expected_version`` optimistic concurrency.
++* ``event_seq`` is global and monotonic; ``knowledge_seq`` is assigned only to
++  knowledge-affecting events, so audit-only records never move the knowledge
++  watermark.
++
++No provider or model configuration is stored anywhere in this module or its
++schema.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import json
++import sqlite3
++import threading
++from collections.abc import Iterator, Mapping, Sequence
++from contextlib import contextmanager
++from dataclasses import dataclass
++from datetime import UTC, datetime
++from pathlib import Path
++from typing import Any
++
++from soul_knowledge.domain import (
++    Event,
++    EventKind,
++    Evidence,
++    LifecycleStatus,
++    Node,
++    Relation,
++    RelationKind,
++    canonical_json,
++)
++from soul_knowledge.events import ChainReport, DomainReceipt, Invocation, InvocationOutcome, WriteReceipt
++
++__all__ = [
++    "EventRow",
++    "EventStore",
++    "InvalidRelation",
++    "StoreError",
++    "VersionConflict",
++]
++
++DEFAULT_MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
++
++# Only these kinds create a new node revision and bump the node version.
++_VERSION_BUMPING_KINDS: frozenset[EventKind] = frozenset({EventKind.NODE_UPSERT, EventKind.NODE_RETIRE})
++_NODE_REQUIRED_KINDS: frozenset[EventKind] = frozenset({EventKind.EVIDENCE_APPEND, EventKind.RELATION_ADD})
++
++
++class StoreError(RuntimeError):
++    """Base class for store contract violations."""
++
++
++class VersionConflict(StoreError):
++    """The caller's expected node version does not match the stored version."""
++
++
++class InvalidRelation(StoreError):
++    """A relation references a node that does not exist."""
++
++
++@dataclass(frozen=True)
++class EventRow:
++    """The store-assigned identity of one appended event."""
++
++    event_seq: int
++    event_id: str
++    knowledge_seq: int | None
++    node_version: int | None
++    prev_event_hash: str | None
++    event_hash: str
++
++
++def _now_iso() -> str:
++    return datetime.now(UTC).isoformat()
++
++
++def _hash_input(
++    *,
++    event_id: str,
++    kind: str,
++    event_type: str,
++    knowledge_affecting: bool,
++    knowledge_seq: int | None,
++    node_id: str | None,
++    domain: str | None,
++    source_version_id: str | None,
++    node_version: int | None,
++    actor: str,
++    occurred_at: str,
++    payload_json: str,
++    idempotency_key: str | None,
++    prev_event_hash: str | None,
++) -> dict[str, Any]:
++    return {
++        "event_id": event_id,
++        "kind": kind,
++        "event_type": event_type,
++        "knowledge_affecting": knowledge_affecting,
++        "knowledge_seq": knowledge_seq,
++        "node_id": node_id,
++        "domain": domain,
++        "source_version_id": source_version_id,
++        "node_version": node_version,
++        "actor": actor,
++        "occurred_at": occurred_at,
++        "payload_json": payload_json,
++        "idempotency_key": idempotency_key,
++        "prev_event_hash": prev_event_hash,
++    }
++
++
++def _digest(payload: Mapping[str, Any]) -> str:
++    return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
++
++
++class EventStore:
++    """SQLite-backed immutable event store."""
++
++    def __init__(
++        self,
++        db_path: str | Path = ":memory:",
++        *,
++        migrations_dir: str | Path | None = None,
++        busy_timeout_ms: int = 15000,
++    ) -> None:
++        self.db_path = str(db_path)
++        self._migrations_dir = Path(migrations_dir) if migrations_dir is not None else DEFAULT_MIGRATIONS_DIR
++        if self.db_path != ":memory:":
++            Path(self.db_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
++        self._lock = threading.RLock()
++        self._conn = sqlite3.connect(self.db_path, check_same_thread=False, isolation_level=None)
++        self._conn.row_factory = sqlite3.Row
++        self._conn.execute(f"PRAGMA busy_timeout = {int(busy_timeout_ms)}")
++        self._conn.execute("PRAGMA foreign_keys = ON")
++        if self.db_path != ":memory:":
++            self._conn.execute("PRAGMA journal_mode = WAL")
++        self._conn.execute("PRAGMA synchronous = FULL")
++        self.migrate()
++
++    # ------------------------------------------------------------- lifecycle
++
++    def close(self) -> None:
++        with self._lock:
++            self._conn.close()
++
++    def __enter__(self) -> EventStore:
++        return self
++
++    def __exit__(self, *exc_info: object) -> None:
++        self.close()
++
++    @contextmanager
++    def transaction(self) -> Iterator[sqlite3.Connection]:
++        """Serialize one write transaction (``BEGIN IMMEDIATE`` ... ``COMMIT``)."""
++        with self._lock:
++            self._conn.execute("BEGIN IMMEDIATE")
++            try:
++                yield self._conn
++            except BaseException:
++                self._conn.execute("ROLLBACK")
++                raise
++            self._conn.execute("COMMIT")
++
++    @contextmanager
++    def read(self) -> Iterator[sqlite3.Connection]:
++        with self._lock:
++            yield self._conn
++
++    def execute_raw(self, sql: str, parameters: Sequence[Any] = ()) -> sqlite3.Cursor:
++        """Run a statement inside a write transaction (used by guard tests)."""
++        with self.transaction() as conn:
++            return conn.execute(sql, parameters)
++
++    # -------------------------------------------------------------- migration
++
++    def migrate(self) -> None:
++        with self._lock:
++            conn = self._conn
++            conn.execute(
++                "CREATE TABLE IF NOT EXISTS schema_migration "
++                "(version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)"
++            )
++            applied = {int(row["version"]) for row in conn.execute("SELECT version FROM schema_migration")}
++            for path in sorted(self._migrations_dir.glob("*.sql")):
++                version = int(path.name.split("_", 1)[0])
++                if version in applied:
++                    continue
++                conn.executescript(path.read_text(encoding="utf-8"))
++                conn.execute(
++                    "INSERT OR IGNORE INTO schema_migration (version, name, applied_at) VALUES (?, ?, ?)",
++                    (version, path.name, _now_iso()),
++                )
++
++    def applied_migrations(self) -> list[int]:
++        with self.read() as conn:
++            return sorted(int(row["version"]) for row in conn.execute("SELECT version FROM schema_migration"))
++
++    def table_names(self) -> set[str]:
++        with self.read() as conn:
++            rows = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
++            return {str(row["name"]) for row in rows}
++
++    # ---------------------------------------------------------------- events
++
++    def insert_event(
++        self,
++        conn: sqlite3.Connection,
++        *,
++        event_id: str,
++        kind: str,
++        event_type: str,
++        knowledge_affecting: bool,
++        actor: str,
++        occurred_at: str,
++        payload: Mapping[str, Any],
++        node_id: str | None = None,
++        domain: str | None = None,
++        source_version_id: str | None = None,
++        node_version: int | None = None,
++        idempotency_key: str | None = None,
++    ) -> EventRow:
++        """Append one event inside an open transaction and return its identity."""
++        previous = conn.execute("SELECT event_hash FROM event_log ORDER BY event_seq DESC LIMIT 1").fetchone()
++        prev_event_hash = str(previous["event_hash"]) if previous is not None else None
++        knowledge_seq: int | None = None
++        if knowledge_affecting:
++            current = conn.execute("SELECT MAX(knowledge_seq) AS maximum FROM event_log").fetchone()
++            knowledge_seq = int(current["maximum"] or 0) + 1
++        payload_json = canonical_json(payload)
++        event_hash = _digest(
++            _hash_input(
++                event_id=event_id,
++                kind=kind,
++                event_type=event_type,
++                knowledge_affecting=knowledge_affecting,
++                knowledge_seq=knowledge_seq,
++                node_id=node_id,
++                domain=domain,
++                source_version_id=source_version_id,
++                node_version=node_version,
++                actor=actor,
++                occurred_at=occurred_at,
++                payload_json=payload_json,
++                idempotency_key=idempotency_key,
++                prev_event_hash=prev_event_hash,
++            )
++        )
++        cursor = conn.execute(
++            "INSERT INTO event_log (event_id, kind, event_type, knowledge_affecting, knowledge_seq, node_id, "
++            "domain, source_version_id, node_version, actor, occurred_at, recorded_at, payload_json, "
++            "prev_event_hash, event_hash, idempotency_key) "
++            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
++            (
++                event_id,
++                kind,
++                event_type,
++                int(knowledge_affecting),
++                knowledge_seq,
++                node_id,
++                domain,
++                source_version_id,
++                node_version,
++                actor,
++                occurred_at,
++                _now_iso(),
++                payload_json,
++                prev_event_hash,
++                event_hash,
++                idempotency_key,
++            ),
++        )
++        return EventRow(
++            event_seq=int(cursor.lastrowid or 0),
++            event_id=event_id,
++            knowledge_seq=knowledge_seq,
++            node_version=node_version,
++            prev_event_hash=prev_event_hash,
++            event_hash=event_hash,
++        )
++
++    def _row_hash(self, row: sqlite3.Row) -> str:
++        return _digest(
++            _hash_input(
++                event_id=str(row["event_id"]),
++                kind=str(row["kind"]),
++                event_type=str(row["event_type"]),
++                knowledge_affecting=bool(row["knowledge_affecting"]),
++                knowledge_seq=row["knowledge_seq"],
++                node_id=row["node_id"],
++                domain=row["domain"],
++                source_version_id=row["source_version_id"],
++                node_version=row["node_version"],
++                actor=str(row["actor"]),
++                occurred_at=str(row["occurred_at"]),
++                payload_json=str(row["payload_json"]),
++                idempotency_key=row["idempotency_key"],
++                prev_event_hash=row["prev_event_hash"],
++            )
++        )
++
++    def verify_chain(self) -> ChainReport:
++        """Re-derive the whole hash chain and report the first broken link."""
++        with self.read() as conn:
++            rows = conn.execute("SELECT * FROM event_log ORDER BY event_seq").fetchall()
++        prev_event_hash: str | None = None
++        checked = 0
++        for row in rows:
++            if row["prev_event_hash"] != prev_event_hash or self._row_hash(row) != row["event_hash"]:
++                return ChainReport(ok=False, checked=checked, first_bad_seq=int(row["event_seq"]))
++            prev_event_hash = str(row["event_hash"])
++            checked += 1
++        return ChainReport(ok=True, checked=checked, first_bad_seq=None)
++
++    # ------------------------------------------------------- domain mutations
++
++    def _node_version(self, conn: sqlite3.Connection, node_id: str) -> int:
++        row = conn.execute("SELECT MAX(version) AS version FROM node_revision WHERE node_id = ?", (node_id,)).fetchone()
++        return int(row["version"] or 0)
++
++    def append_domain(
++        self,
++        event: Event,
++        *,
++        idempotency_key: str,
++        expected_version: int | None = None,
++    ) -> DomainReceipt:
++        """Append one domain event, deduplicating on *idempotency_key*."""
++        with self.transaction() as conn:
++            existing = conn.execute(
++                "SELECT event_id, event_seq, node_version, knowledge_seq FROM event_log "
++                "WHERE idempotency_key = ? AND kind = 'domain'",
++                (idempotency_key,),
++            ).fetchone()
++            if existing is not None:
++                return DomainReceipt(
++                    domain_event_id=str(existing["event_id"]),
++                    event_seq=int(existing["event_seq"]),
++                    node_version=int(existing["node_version"] or 0),
++                    knowledge_seq=existing["knowledge_seq"],
++                    idempotent_replay=True,
++                )
++
++            current_version = self._node_version(conn, event.node_id)
++            if event.kind in _NODE_REQUIRED_KINDS and current_version == 0:
++                raise InvalidRelation(f"{event.kind.value} references unknown node {event.node_id!r}")
++            if expected_version is not None and expected_version != current_version:
++                raise VersionConflict(
++                    f"expected node version {expected_version} but {event.node_id!r} is at {current_version}"
++                )
++            if event.kind is EventKind.RELATION_ADD:
++                relation = event.relation
++                if relation is None:  # pragma: no cover - guaranteed by Event validation
++                    raise InvalidRelation("relation.add event carried no relation")
++                if self._node_version(conn, relation.target_node_id) == 0:
++                    raise InvalidRelation(f"relation target {relation.target_node_id!r} does not exist")
++
++            node_version = current_version + 1 if event.kind in _VERSION_BUMPING_KINDS else current_version
++            row = self.insert_event(
++                conn,
++                event_id=event.event_id,
++                kind="domain",
++                event_type=event.kind.value,
++                knowledge_affecting=event.knowledge_affecting,
++                actor=event.actor,
++                occurred_at=event.occurred_at.isoformat(),
++                payload=event.model_dump(mode="json"),
++                node_id=event.node_id,
++                domain=event.domain.value,
++                source_version_id=event.source_version_id,
++                node_version=node_version,
++                idempotency_key=idempotency_key,
++            )
++            self._materialize(conn, event, node_version=node_version, event_seq=row.event_seq)
++            return DomainReceipt(
++                domain_event_id=event.event_id,
++                event_seq=row.event_seq,
++                node_version=node_version,
++                knowledge_seq=row.knowledge_seq,
++                idempotent_replay=False,
++            )
++
++    def _materialize(self, conn: sqlite3.Connection, event: Event, *, node_version: int, event_seq: int) -> None:
++        if event.kind is EventKind.NODE_UPSERT and event.node is not None:
++            self._insert_revision(conn, event.node, node_version=node_version, event_seq=event_seq)
++        elif event.kind is EventKind.NODE_RETIRE and event.node is not None:
++            retired = event.node.model_copy(
++                update={"version": node_version, "lifecycle_status": LifecycleStatus.SUPERSEDED}
++            )
++            self._insert_revision(conn, retired, node_version=node_version, event_seq=event_seq)
++        elif event.kind is EventKind.EVIDENCE_APPEND and event.evidence is not None:
++            evidence = event.evidence
++            conn.execute(
++                "INSERT INTO evidence (evidence_id, node_id, source_version_id, source_uri, observed_at, "
++                "event_seq, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
++                (
++                    evidence.evidence_id,
++                    evidence.node_id,
++                    evidence.source_version_id,
++                    evidence.source_uri,
++                    evidence.observed_at.isoformat(),
++                    event_seq,
++                    canonical_json(evidence.model_dump(mode="json")),
++                ),
++            )
++        elif event.kind is EventKind.RELATION_ADD and event.relation is not None:
++            relation = event.relation
++            conn.execute(
++                "INSERT INTO node_relation (event_seq, source_node_id, target_node_id, relation, valid_from, "
++                "valid_to) VALUES (?, ?, ?, ?, ?, ?)",
++                (
++                    event_seq,
++                    relation.source_node_id,
++                    relation.target_node_id,
++                    relation.kind.value,
++                    relation.valid_from.isoformat() if relation.valid_from else None,
++                    relation.valid_to.isoformat() if relation.valid_to else None,
++                ),
++            )
++
++    def _insert_revision(self, conn: sqlite3.Connection, node: Node, *, node_version: int, event_seq: int) -> None:
++        revision = node.model_copy(update={"version": node_version})
++        conn.execute(
++            "INSERT INTO node_revision (node_id, version, domain, kind, parent_id, lifecycle_status, "
++            "source_version_id, created_at, event_seq, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
++            (
++                revision.node_id,
++                node_version,
++                revision.domain.value,
++                revision.kind.value,
++                revision.parent_id,
++                revision.lifecycle_status.value,
++                revision.source_version_id,
++                revision.created_at.isoformat(),
++                event_seq,
++                canonical_json(revision.model_dump(mode="json")),
++            ),
++        )
++
++    # -------------------------------------------------------------- read side
++
++    def replay_domain(self) -> Iterator[Event]:
++        """Replay every domain event in global ``event_seq`` order."""
++        with self.read() as conn:
++            rows = conn.execute(
++                "SELECT payload_json FROM event_log WHERE kind = 'domain' ORDER BY event_seq"
++            ).fetchall()
++        return iter([Event.model_validate(json.loads(str(row["payload_json"]))) for row in rows])
++
++    def current_node(self, node_id: str) -> Node | None:
++        with self.read() as conn:
++            row = conn.execute(
++                "SELECT payload_json FROM node_revision WHERE node_id = ? ORDER BY version DESC LIMIT 1",
++                (node_id,),
++            ).fetchone()
++        if row is None:
++            return None
++        return Node.model_validate(json.loads(str(row["payload_json"])))
++
++    def node_version(self, node_id: str) -> int:
++        with self.read() as conn:
++            return self._node_version(conn, node_id)
++
++    def get_evidence(self, evidence_id: str) -> Evidence | None:
++        with self.read() as conn:
++            row = conn.execute("SELECT payload_json FROM evidence WHERE evidence_id = ?", (evidence_id,)).fetchone()
++        if row is None:
++            return None
++        return Evidence.model_validate(json.loads(str(row["payload_json"])))
++
++    def relations_from(self, node_id: str) -> list[Relation]:
++        with self.read() as conn:
++            rows = conn.execute(
++                "SELECT source_node_id, target_node_id, relation, valid_from, valid_to FROM node_relation "
++                "WHERE source_node_id = ? ORDER BY relation_seq",
++                (node_id,),
++            ).fetchall()
++        return [
++            Relation(
++                kind=RelationKind(str(row["relation"])),
++                source_node_id=str(row["source_node_id"]),
++                target_node_id=str(row["target_node_id"]),
++                valid_from=datetime.fromisoformat(str(row["valid_from"])) if row["valid_from"] else None,
++                valid_to=datetime.fromisoformat(str(row["valid_to"])) if row["valid_to"] else None,
++            )
++            for row in rows
++        ]
++
++    def event_high_watermark(self) -> int:
++        with self.read() as conn:
++            row = conn.execute("SELECT MAX(event_seq) AS maximum FROM event_log").fetchone()
++        return int(row["maximum"] or 0)
++
++    def knowledge_high_watermark(self) -> int:
++        with self.read() as conn:
++            row = conn.execute("SELECT MAX(knowledge_seq) AS maximum FROM event_log").fetchone()
++        return int(row["maximum"] or 0)
++
++    def event_sequences(self) -> list[int]:
++        with self.read() as conn:
++            return [int(row["event_seq"]) for row in conn.execute("SELECT event_seq FROM event_log ORDER BY event_seq")]
++
++    def event_count(self) -> int:
++        return self._scalar("SELECT COUNT(*) AS total FROM event_log")
++
++    def domain_event_count(self) -> int:
++        return self._scalar("SELECT COUNT(*) AS total FROM event_log WHERE kind = 'domain'")
++
++    def audit_event_count(self) -> int:
++        return self._scalar("SELECT COUNT(*) AS total FROM event_log WHERE kind = 'audit'")
++
++    def evidence_count(self) -> int:
++        return self._scalar("SELECT COUNT(*) AS total FROM evidence")
++
++    def source_version_count(self) -> int:
++        return self._scalar("SELECT COUNT(*) AS total FROM source_version")
++
++    def _scalar(self, sql: str) -> int:
++        with self.read() as conn:
++            row = conn.execute(sql).fetchone()
++        return int(row["total"] or 0)
++
++    # -------------------------------------------------------- invocation state
++
++    def insert_journal(self, conn: sqlite3.Connection, invocation: Invocation) -> None:
++        conn.execute(
++            "INSERT INTO invocation_journal (invocation_id, audit_event_id, operation, request_hash, actor, "
++            "idempotency_key, started_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, 'in_progress')",
++            (
++                invocation.invocation_id,
++                invocation.audit_event_id,
++                invocation.operation,
++                invocation.request_hash,
++                invocation.actor,
++                invocation.idempotency_key,
++                invocation.started_at.isoformat(),
++            ),
++        )
++
++    def fetch_journal(self, conn: sqlite3.Connection, invocation_id: str) -> sqlite3.Row | None:
++        return conn.execute("SELECT * FROM invocation_journal WHERE invocation_id = ?", (invocation_id,)).fetchone()
++
++    def complete_journal(
++        self,
++        conn: sqlite3.Connection,
++        invocation_id: str,
++        *,
++        outcome: Mapping[str, Any],
++        audit_event_seq: int,
++    ) -> None:
++        conn.execute(
++            "UPDATE invocation_journal SET status = 'complete', completed_at = ?, outcome_json = ?, "
++            "audit_event_seq = ? WHERE invocation_id = ? AND status = 'in_progress'",
++            (_now_iso(), canonical_json(outcome), audit_event_seq, invocation_id),
++        )
++
++    def journal_status(self, invocation_id: str) -> str | None:
++        with self.read() as conn:
++            row = self.fetch_journal(conn, invocation_id)
++        return None if row is None else str(row["status"])
++
++    def journal_outcome_json(self, invocation_id: str) -> str | None:
++        with self.read() as conn:
++            row = self.fetch_journal(conn, invocation_id)
++        if row is None or row["outcome_json"] is None:
++            return None
++        return str(row["outcome_json"])
++
++    def incomplete_journals(self) -> list[sqlite3.Row]:
++        with self.read() as conn:
++            return list(
++                conn.execute("SELECT * FROM invocation_journal WHERE status = 'in_progress' ORDER BY started_at")
++            )
++
++    def domain_event_by_idempotency(self, idempotency_key: str) -> sqlite3.Row | None:
++        with self.read() as conn:
++            return conn.execute(
++                "SELECT event_id, event_seq, node_version, knowledge_seq FROM event_log "
++                "WHERE idempotency_key = ? AND kind = 'domain'",
++                (idempotency_key,),
++            ).fetchone()
++
++    # ------------------------------------------------------------- projection
++
++    def set_projection_version(self, version: str) -> None:
++        with self.transaction() as conn:
++            conn.execute(
++                "INSERT INTO system_state (key, value, updated_at) VALUES ('active_projection_version', ?, ?) "
++                "ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
++                (version, _now_iso()),
++            )
++
++    def projection_version(self) -> str | None:
++        with self.read() as conn:
++            row = conn.execute("SELECT value FROM system_state WHERE key = 'active_projection_version'").fetchone()
++        return None if row is None else str(row["value"])
++
++    # ------------------------------------------------------------------ commit
++
++    def commit(
++        self,
++        event: Event,
++        *,
++        invocation: Invocation,
++        expected_version: int | None = None,
++    ) -> WriteReceipt:
++        """Journal, append one domain event, then close with exactly one final audit.
++
++        ``WriteReceipt`` returns the original domain fields plus the new
++        per-invocation ``audit_event_id``/final audit ``event_seq``, the active
++        projection version and the source knowledge high-water mark (spec 7.9).
++        """
++        from soul_knowledge.audit import AuditLog
++
++        audit = AuditLog(self)
++        audit.begin(invocation)
++        idempotency_key = invocation.idempotency_key or invocation.invocation_id
++        try:
++            domain = self.append_domain(event, idempotency_key=idempotency_key, expected_version=expected_version)
++        except Exception as error:
++            # A rejected domain write is still a valid invocation: it receives
++            # exactly one final failure audit before the error propagates.
++            audit.complete(
++                invocation.invocation_id,
++                InvocationOutcome(status="failure", error=f"{type(error).__name__}: {error}"),
++            )
++            raise
++        receipt = audit.complete(
++            invocation.invocation_id,
++            InvocationOutcome(status="success", duration_ms=0, linked_domain_event_id=domain.domain_event_id),
++        )
++        return WriteReceipt(
++            domain_event_id=domain.domain_event_id,
++            event_seq=domain.event_seq,
++            node_version=domain.node_version,
++            knowledge_seq=domain.knowledge_seq,
++            idempotent_replay=domain.idempotent_replay,
++            audit_event_id=receipt.audit_event_id,
++            audit_event_seq=receipt.event_seq,
++            projection_version=self.projection_version(),
++            source_knowledge_high_watermark=self.knowledge_high_watermark(),
++        )
++
++    # --------------------------------------------------------- source registry
++
++    def retained_source_version(self, source_version_id: str) -> dict[str, Any] | None:
++        """Return a retained source-version row (superseded/deleted rows included)."""
++        with self.read() as conn:
++            row = conn.execute(
++                "SELECT * FROM source_version WHERE source_version_id = ?", (source_version_id,)
++            ).fetchone()
++        return None if row is None else dict(row)
+diff --git a/tests/test_domain.py b/tests/test_domain.py
+new file mode 100644
+index 0000000..e1cb68d
+--- /dev/null
++++ b/tests/test_domain.py
+@@ -0,0 +1,300 @@
++"""Versioned domain schema tests.
++
++Task 2 of ``docs/superpowers/plans/2026-10-24-superpower-knowledge-soul.md``;
++spec sections 6 and 9.
++
++These tests pin the *schema* contract of the immutable store: seven stable
++primary domains, required ``source_version_id`` provenance on every node and
++evidence item, decimal-only bounded scoring fields, the frozen relation
++allowlist, and event payload integrity. They fail closed: a missing field, a
++binary float, or an unknown relation is an error, never a silent default.
++"""
++
++from __future__ import annotations
++
++from datetime import UTC, datetime
++from decimal import Decimal
++
++import pytest
++from pydantic import ValidationError
++
++from soul_knowledge.domain import (
++    DECIMAL_PRECISION,
++    PRIMARY_DOMAINS,
++    SCORE_QUANTUM,
++    Event,
++    EventKind,
++    Evidence,
++    LifecycleStatus,
++    Node,
++    NodeKind,
++    PrimaryDomain,
++    Relation,
++    RelationKind,
++    ScoreVector,
++    quantize_score,
++)
++
++NOW = datetime(2026, 10, 25, 12, 0, tzinfo=UTC)
++
++
++def build_evidence(**overrides: object) -> Evidence:
++    payload: dict[str, object] = {
++        "evidence_id": "ev-1",
++        "node_id": "n-1",
++        "source_version_id": "sv-1",
++        "source_uri": "soul/01-identity-compliance.md",
++        "observed_at": NOW,
++        "independence_key": "grp-1",
++        "outcome": "0.5",
++        "correctness": "0.9",
++        "reliability": "0.8",
++        "reproducibility": "0.7",
++        "scope_fit": "0.6",
++        "successful_use": "0.5",
++        "task_coverage": "0.4",
++        "quality_at_use": "0.75",
++        "contradiction": "0.1",
++        "utilization_u": "0.5",
++        "latency_ms": 1200,
++        "compute_ms": 300,
++        "output_chars": 4000,
++    }
++    payload.update(overrides)
++    return Evidence.model_validate(payload)
++
++
++def build_node(**overrides: object) -> Node:
++    payload: dict[str, object] = {
++        "node_id": "n-1",
++        "kind": NodeKind.LEAF,
++        "domain": PrimaryDomain.P1,
++        "source_version_id": "sv-1",
++        "payload": {"fact": "deterministic"},
++        "summary": "a deterministic fact",
++        "provenance": ("soul/01-identity-compliance.md",),
++        "context_tags": ("identity", "compliance"),
++        "scope": "global",
++        "created_at": NOW,
++        "updated_at": NOW,
++        "professional_level": 3,
++        "lifecycle_status": LifecycleStatus.ACTIVE,
++        "version": 1,
++    }
++    payload.update(overrides)
++    return Node.model_validate(payload)
++
++
++# ----------------------------------------------------------- primary domains
++
++
++def test_primary_domains_are_exactly_seven_stable_ids() -> None:
++    assert len(PrimaryDomain) == 7
++    assert [member.value for member in PrimaryDomain] == ["P1", "P2", "P3", "P4", "P5", "P6", "P7"]
++    assert tuple(PRIMARY_DOMAINS) == tuple(PrimaryDomain)
++
++
++def test_primary_domain_titles_are_the_spec_labels() -> None:
++    titles = {member.value: member.title for member in PrimaryDomain}
++    assert titles == {
++        "P1": "Pembelajaran",
++        "P2": "Gagasan",
++        "P3": "Tindakan",
++        "P4": "Keputusan",
++        "P5": "Pemikiran/Penalaran",
++        "P6": "Disiplin",
++        "P7": "Level Profesional",
++    }
++
++
++def test_unknown_domain_is_rejected() -> None:
++    with pytest.raises(ValidationError):
++        build_node(domain="P8")
++    with pytest.raises(ValidationError):
++        build_node(domain="pembelajaran")
++
++
++# --------------------------------------------------------------- provenance
++
++
++def test_node_requires_source_version_id() -> None:
++    payload = build_node().model_dump()
++    payload.pop("source_version_id")
++    with pytest.raises(ValidationError):
++        Node.model_validate(payload)
++
++
++def test_evidence_requires_source_version_id() -> None:
++    payload = build_evidence().model_dump()
++    payload.pop("source_version_id")
++    with pytest.raises(ValidationError):
++        Evidence.model_validate(payload)
++
++
++def test_node_and_evidence_keep_their_source_version() -> None:
++    assert build_node(source_version_id="sv-abc").source_version_id == "sv-abc"
++    assert build_evidence(source_version_id="sv-xyz").source_version_id == "sv-xyz"
++
++
++# -------------------------------------------------------------------- bounds
++
++
++def test_node_professional_level_is_bounded_1_to_5() -> None:
++    for level in (1, 2, 3, 4, 5):
++        assert build_node(professional_level=level).professional_level == level
++    for bad in (0, 6, -1):
++        with pytest.raises(ValidationError):
++            build_node(professional_level=bad)
++
++
++def test_score_vector_bounds_are_enforced() -> None:
++    for bad in ("1.5", "-0.1", "2"):
++        with pytest.raises(ValidationError):
++            ScoreVector.model_validate({"p": bad})
++    assert ScoreVector().p == Decimal("0")
++
++
++def test_score_vector_quantizes_to_twelve_decimals_half_even() -> None:
++    assert SCORE_QUANTUM == Decimal("1E-12")
++    assert DECIMAL_PRECISION == 34
++    # half-even: the retained digit is even so no round up.
++    assert quantize_score(Decimal("0.1234567890125")) == Decimal("0.123456789012")
++    # half-even: the retained digit is odd so it rounds up.
++    assert quantize_score(Decimal("0.1234567890135")) == Decimal("0.123456789014")
++
++
++def test_evidence_scalar_bounds_are_enforced() -> None:
++    for field in (
++        "correctness",
++        "reliability",
++        "reproducibility",
++        "scope_fit",
++        "successful_use",
++        "task_coverage",
++        "quality_at_use",
++        "contradiction",
++    ):
++        with pytest.raises(ValidationError):
++            build_evidence(**{field: "1.1"})
++        with pytest.raises(ValidationError):
++            build_evidence(**{field: "-0.1"})
++    # outcome is signed: [-1, 1]
++    assert build_evidence(outcome="-1").outcome == Decimal("-1")
++    assert build_evidence(outcome="1").outcome == Decimal("1")
++    with pytest.raises(ValidationError):
++        build_evidence(outcome="-1.1")
++    with pytest.raises(ValidationError):
++        build_evidence(outcome="1.1")
++
++
++def test_evidence_utilization_bin_is_one_of_the_ten_steps() -> None:
++    for step in range(1, 11):
++        value = f"{step / 10:.1f}"
++        assert build_evidence(utilization_u=value).utilization_u == Decimal(value)
++    for bad in ("0", "0.0", "1.1", "0.15", "0.55"):
++        with pytest.raises(ValidationError):
++            build_evidence(utilization_u=bad)
++
++
++def test_evidence_resource_measurements_are_strictly_positive_where_required() -> None:
++    assert build_evidence(output_chars=0).output_chars == 0
++    for bad in (0, -1):
++        with pytest.raises(ValidationError):
++            build_evidence(latency_ms=bad)
++        with pytest.raises(ValidationError):
++            build_evidence(compute_ms=bad)
++    with pytest.raises(ValidationError):
++        build_evidence(output_chars=-1)
++
++
++def test_decimal_fields_reject_binary_floats() -> None:
++    with pytest.raises(ValidationError):
++        build_evidence(correctness=0.9)
++    with pytest.raises(ValidationError):
++        ScoreVector.model_validate({"p": 0.5})
++    with pytest.raises(ValidationError):
++        build_evidence(utilization_u=0.5)
++
++
++# ----------------------------------------------------------------- relations
++
++
++def test_relation_kind_allowlist_is_the_ten_spec_relations() -> None:
++    assert {member.value for member in RelationKind} == {
++        "parent_of",
++        "derived_from",
++        "supports",
++        "contradicts",
++        "causes",
++        "learned_from",
++        "applied_in",
++        "supersedes",
++        "duplicates",
++        "depends_on",
++    }
++
++
++def test_invalid_relation_kind_is_rejected() -> None:
++    with pytest.raises(ValidationError):
++        Relation.model_validate({"kind": "nonsense", "source_node_id": "a", "target_node_id": "b"})
++    with pytest.raises(ValidationError):
++        build_node(relations=({"kind": "nonsense", "source_node_id": "a", "target_node_id": "b"},))
++
++
++def test_valid_relation_round_trips() -> None:
++    relation = Relation.model_validate({"kind": "supports", "source_node_id": "a", "target_node_id": "b"})
++    assert relation.kind is RelationKind.SUPPORTS
++    node = build_node(relations=(relation,))
++    assert node.relations[0].target_node_id == "b"
++
++
++# -------------------------------------------------------------------- events
++
++
++def test_node_upsert_event_requires_a_node() -> None:
++    with pytest.raises(ValidationError):
++        Event.model_validate({"kind": "node.upsert", "node_id": "n-1", "domain": "P1", "occurred_at": NOW})
++
++
++def test_evidence_event_requires_evidence() -> None:
++    with pytest.raises(ValidationError):
++        Event.model_validate({"kind": "evidence.append", "node_id": "n-1", "domain": "P1", "occurred_at": NOW})
++
++
++def test_relation_event_requires_a_relation() -> None:
++    with pytest.raises(ValidationError):
++        Event.model_validate({"kind": "relation.add", "node_id": "n-1", "domain": "P1", "occurred_at": NOW})
++
++
++def test_event_node_id_must_match_the_embedded_node() -> None:
++    node = build_node(node_id="n-1")
++    with pytest.raises(ValidationError):
++        Event.model_validate(
++            {"kind": "node.upsert", "node_id": "other", "domain": "P1", "node": node, "occurred_at": NOW}
++        )
++
++
++def test_valid_node_event_round_trips() -> None:
++    node = build_node()
++    event = Event.model_validate(
++        {"kind": "node.upsert", "node_id": node.node_id, "domain": "P1", "node": node, "occurred_at": NOW}
++    )
++    assert event.kind is EventKind.NODE_UPSERT
++    assert event.node is not None
++    assert event.node.node_id == "n-1"
++    assert event.knowledge_affecting is True
++
++
++def test_event_rejects_unknown_fields() -> None:
++    node = build_node()
++    with pytest.raises(ValidationError):
++        Event.model_validate(
++            {
++                "kind": "node.upsert",
++                "node_id": node.node_id,
++                "domain": "P1",
++                "node": node,
++                "occurred_at": NOW,
++                "model_name": "nope",
++            }
++        )
+diff --git a/tests/test_event_store.py b/tests/test_event_store.py
+new file mode 100644
+index 0000000..ff5ce57
+--- /dev/null
++++ b/tests/test_event_store.py
+@@ -0,0 +1,788 @@
++"""Immutable event store, audit journal and source-version registry tests.
++
++Task 2 of ``docs/superpowers/plans/2026-10-24-superpower-knowledge-soul.md``;
++spec sections 7 and 13.3.
++
++Every test drives real SQLite state through the public store API. Nothing here
++uses a mock: append-only enforcement, the hash chain, optimistic concurrency,
++idempotent domain replay, exactly-once final audit completion, crash recovery,
++hash-based source versions and concurrent readers/writers are all exercised
++against a live database.
++"""
++
++from __future__ import annotations
++
++import hashlib
++import sqlite3
++import threading
++from collections.abc import Iterator
++from datetime import UTC, datetime
++from pathlib import Path
++from typing import Any
++
++import pytest
++
++from soul_knowledge.audit import AuditLog, InvocationOutcome, UnknownInvocation
++from soul_knowledge.domain import Event, EventKind, Evidence, Node, NodeKind, PrimaryDomain, Relation, RelationKind
++from soul_knowledge.events import Invocation
++from soul_knowledge.source_registry import (
++    ParserVersions,
++    RelearnOffer,
++    SourceKind,
++    SourceRegistry,
++    SourceState,
++)
++from soul_knowledge.store import EventStore, InvalidRelation, VersionConflict
++
++NOW = datetime(2026, 10, 25, 12, 0, tzinfo=UTC)
++MIGRATIONS = Path(__file__).resolve().parents[1] / "src" / "soul_knowledge" / "migrations"
++
++PARSER_VERSIONS = ParserVersions(
++    parser_version="1.0.0",
++    normalization_version="1.0.0",
++    engine_version="0.9.95",
++    scoring_contract_version="1.0.0",
++)
++
++
++# ------------------------------------------------------------------ builders
++
++
++def build_node(node_id: str = "n-1", **overrides: object) -> Node:
++    payload: dict[str, object] = {
++        "node_id": node_id,
++        "kind": NodeKind.LEAF,
++        "domain": PrimaryDomain.P1,
++        "source_version_id": "sv-1",
++        "payload": {"fact": node_id},
++        "summary": f"node {node_id}",
++        "provenance": ("soul/01-identity-compliance.md",),
++        "context_tags": ("identity",),
++        "scope": "global",
++        "created_at": NOW,
++        "updated_at": NOW,
++        "professional_level": 1,
++        "version": 1,
++    }
++    payload.update(overrides)
++    return Node.model_validate(payload)
++
++
++def build_evidence(evidence_id: str = "ev-1", node_id: str = "n-1", **overrides: object) -> Evidence:
++    payload: dict[str, object] = {
++        "evidence_id": evidence_id,
++        "node_id": node_id,
++        "source_version_id": "sv-1",
++        "source_uri": "soul/01-identity-compliance.md",
++        "observed_at": NOW,
++        "independence_key": "grp-1",
++        "outcome": "0.5",
++        "correctness": "0.9",
++        "reliability": "0.8",
++        "reproducibility": "0.7",
++        "scope_fit": "0.6",
++        "successful_use": "0.5",
++        "task_coverage": "0.4",
++        "quality_at_use": "0.75",
++        "contradiction": "0.1",
++        "utilization_u": "0.5",
++        "latency_ms": 1000,
++        "compute_ms": 100,
++        "output_chars": 500,
++    }
++    payload.update(overrides)
++    return Evidence.model_validate(payload)
++
++
++def node_event(node: Node, **overrides: object) -> Event:
++    payload: dict[str, object] = {
++        "kind": EventKind.NODE_UPSERT,
++        "node_id": node.node_id,
++        "domain": node.domain,
++        "node": node,
++        "source_version_id": node.source_version_id,
++        "occurred_at": NOW,
++    }
++    payload.update(overrides)
++    return Event.model_validate(payload)
++
++
++def evidence_event(evidence: Evidence) -> Event:
++    return Event.model_validate(
++        {
++            "kind": EventKind.EVIDENCE_APPEND,
++            "node_id": evidence.node_id,
++            "domain": PrimaryDomain.P1,
++            "evidence": evidence,
++            "source_version_id": evidence.source_version_id,
++            "occurred_at": NOW,
++        }
++    )
++
++
++def relation_event(source: str, target: str, kind: RelationKind = RelationKind.SUPPORTS) -> Event:
++    relation = Relation(kind=kind, source_node_id=source, target_node_id=target)
++    return Event.model_validate(
++        {
++            "kind": EventKind.RELATION_ADD,
++            "node_id": source,
++            "domain": PrimaryDomain.P1,
++            "relation": relation,
++            "occurred_at": NOW,
++        }
++    )
++
++
++def make_invocation(key: str, operation: str = "knowledge.log_event") -> Invocation:
++    return Invocation.create(operation, request_hash=f"rh:{key}", actor="operator", idempotency_key=key)
++
++
++def outcome_of(audit: AuditLog, invocation_id: str) -> dict[str, Any]:
++    stored = audit.journal_outcome(invocation_id)
++    assert stored is not None, f"invocation {invocation_id} has no recorded outcome"
++    return stored
++
++
++@pytest.fixture
++def store(tmp_path: Path) -> Iterator[EventStore]:
++    instance = EventStore(tmp_path / "soul.sqlite3")
++    try:
++        yield instance
++    finally:
++        instance.close()
++
++
++# --------------------------------------------------------------- migrations
++
++
++def test_migration_creates_the_immutable_tables(store: EventStore) -> None:
++    tables = store.table_names()
++    for name in (
++        "schema_migration",
++        "event_log",
++        "node_revision",
++        "evidence",
++        "node_relation",
++        "invocation_journal",
++        "source_version",
++        "relearn_offer",
++        "system_state",
++    ):
++        assert name in tables, name
++
++
++def test_migration_is_idempotent_and_recorded(store: EventStore) -> None:
++    assert store.applied_migrations() == [1]
++    # Re-running the migration on a new store over the same file is a no-op.
++    reopened = EventStore(store.db_path)
++    try:
++        assert reopened.applied_migrations() == [1]
++        assert reopened.event_count() == 0
++    finally:
++        reopened.close()
++
++
++def test_store_persists_no_provider_settings(store: EventStore) -> None:
++    sql = "\n".join(path.read_text(encoding="utf-8") for path in sorted(MIGRATIONS.glob("*.sql"))).lower()
++    assert sql, "the migration SQL must exist"
++    for forbidden in ("provider", "api_key", "openai", "anthropic", "embedding", "vector"):
++        assert forbidden not in sql, forbidden
++
++
++# ------------------------------------------------------- domain append/replay
++
++
++def test_append_domain_advances_both_watermarks(store: EventStore) -> None:
++    receipt = store.append_domain(node_event(build_node("n-1")), idempotency_key="k1", expected_version=None)
++    assert receipt.node_version == 1
++    assert receipt.event_seq == 1
++    assert receipt.knowledge_seq == 1
++    assert receipt.idempotent_replay is False
++    assert receipt.domain_event_id
++    assert store.event_high_watermark() == 1
++    assert store.knowledge_high_watermark() == 1
++
++
++def test_watermarks_are_separate_for_audit_and_knowledge(store: EventStore) -> None:
++    store.append_domain(node_event(build_node("n-1")), idempotency_key="k1", expected_version=None)
++    store.append_domain(node_event(build_node("n-2")), idempotency_key="k2", expected_version=None)
++    assert store.knowledge_high_watermark() == 2
++
++    audit = AuditLog(store)
++    invocation = make_invocation("k3")
++    audit.begin(invocation)
++    audit.complete(invocation.invocation_id, InvocationOutcome(status="success", duration_ms=1))
++
++    # The audit event advances event_seq but never knowledge_seq.
++    assert store.event_high_watermark() == 3
++    assert store.knowledge_high_watermark() == 2
++
++
++def test_non_knowledge_domain_event_does_not_advance_knowledge_seq(store: EventStore) -> None:
++    store.append_domain(node_event(build_node("n-1")), idempotency_key="k1", expected_version=None)
++    admin = Event.model_validate(
++        {
++            "kind": EventKind.ADMIN,
++            "node_id": "n-1",
++            "domain": PrimaryDomain.P1,
++            "occurred_at": NOW,
++            "knowledge_affecting": False,
++        }
++    )
++    receipt = store.append_domain(admin, idempotency_key="k2", expected_version=None)
++    assert receipt.knowledge_seq is None
++    assert store.event_high_watermark() == 2
++    assert store.knowledge_high_watermark() == 1
++
++
++def test_current_node_returns_the_latest_revision(store: EventStore) -> None:
++    store.append_domain(node_event(build_node("n-1")), idempotency_key="k1", expected_version=None)
++    updated = build_node("n-1", summary="updated", version=1)
++    store.append_domain(node_event(updated), idempotency_key="k2", expected_version=1)
++    current = store.current_node("n-1")
++    assert current is not None
++    assert current.version == 2
++    assert current.summary == "updated"
++
++
++def test_replay_domain_reconstructs_the_current_state(store: EventStore) -> None:
++    store.append_domain(node_event(build_node("n-1")), idempotency_key="k1", expected_version=None)
++    store.append_domain(node_event(build_node("n-2")), idempotency_key="k2", expected_version=None)
++    audit = AuditLog(store)
++    invocation = make_invocation("k3")
++    audit.begin(invocation)
++    audit.complete(invocation.invocation_id, InvocationOutcome(status="success", duration_ms=1))
++
++    replayed = list(store.replay_domain())
++    assert [event.node_id for event in replayed] == ["n-1", "n-2"]
++    assert all(event.kind is EventKind.NODE_UPSERT for event in replayed)
++    # Replay from zero reproduces the same current nodes.
++    assert sorted(node.node_id for node in (store.current_node("n-1"), store.current_node("n-2")) if node) == [
++        "n-1",
++        "n-2",
++    ]
++
++
++def test_evidence_append_is_recorded_against_its_node(store: EventStore) -> None:
++    store.append_domain(node_event(build_node("n-1")), idempotency_key="k1", expected_version=None)
++    receipt = store.append_domain(
++        evidence_event(build_evidence("ev-1", "n-1")), idempotency_key="k2", expected_version=1
++    )
++    assert receipt.node_version == 1
++    assert store.evidence_count() == 1
++    recorded = store.get_evidence("ev-1")
++    assert recorded is not None
++    assert recorded.source_version_id == "sv-1"
++
++
++# ------------------------------------------------------ optimistic concurrency
++
++
++def test_expected_version_conflict_is_detected(store: EventStore) -> None:
++    store.append_domain(node_event(build_node("n-1")), idempotency_key="k1", expected_version=None)
++    with pytest.raises(VersionConflict):
++        store.append_domain(node_event(build_node("n-1")), idempotency_key="k2", expected_version=0)
++    # The correct expected version succeeds and bumps the revision.
++    receipt = store.append_domain(node_event(build_node("n-1")), idempotency_key="k3", expected_version=1)
++    assert receipt.node_version == 2
++    with pytest.raises(VersionConflict):
++        store.append_domain(node_event(build_node("n-1")), idempotency_key="k4", expected_version=1)
++    assert store.node_version("n-1") == 2
++
++
++def test_invalid_relation_to_a_missing_target_is_rejected(store: EventStore) -> None:
++    store.append_domain(node_event(build_node("n-1")), idempotency_key="k1", expected_version=None)
++    with pytest.raises(InvalidRelation):
++        store.append_domain(relation_event("n-1", "ghost"), idempotency_key="k2", expected_version=1)
++
++
++def test_relation_to_an_existing_target_is_recorded(store: EventStore) -> None:
++    store.append_domain(node_event(build_node("n-1")), idempotency_key="k1", expected_version=None)
++    store.append_domain(node_event(build_node("n-2")), idempotency_key="k2", expected_version=None)
++    store.append_domain(relation_event("n-1", "n-2"), idempotency_key="k3", expected_version=1)
++    relations = store.relations_from("n-1")
++    assert [(relation.target_node_id, relation.kind) for relation in relations] == [("n-2", RelationKind.SUPPORTS)]
++
++
++# --------------------------------------------------- idempotent domain replay
++
++
++def test_domain_replay_preserves_the_original_receipt(store: EventStore) -> None:
++    original = store.append_domain(node_event(build_node("n-1")), idempotency_key="k1", expected_version=None)
++    replay = store.append_domain(node_event(build_node("n-1")), idempotency_key="k1", expected_version=None)
++    assert replay.idempotent_replay is True
++    assert replay.domain_event_id == original.domain_event_id
++    assert replay.event_seq == original.event_seq
++    assert replay.node_version == original.node_version
++    assert replay.knowledge_seq == original.knowledge_seq
++    # No new knowledge event and no watermark movement.
++    assert store.domain_event_count() == 1
++    assert store.knowledge_high_watermark() == 1
++    assert store.event_high_watermark() == 1
++
++
++def test_idempotent_replay_issues_a_new_linked_audit_id_per_retry(store: EventStore) -> None:
++    audit = AuditLog(store)
++    original = store.append_domain(node_event(build_node("n-1")), idempotency_key="k1", expected_version=None)
++
++    first = make_invocation("k1")
++    audit.begin(first)
++    first_receipt = audit.complete(
++        first.invocation_id,
++        InvocationOutcome(status="success", duration_ms=1, linked_domain_event_id=original.domain_event_id),
++    )
++
++    retry = store.append_domain(node_event(build_node("n-1")), idempotency_key="k1", expected_version=None)
++    assert retry.idempotent_replay is True
++
++    second = make_invocation("k1")
++    audit.begin(second)
++    second_receipt = audit.complete(
++        second.invocation_id,
++        InvocationOutcome(status="success", duration_ms=1, linked_domain_event_id=retry.domain_event_id),
++    )
++
++    assert first_receipt.audit_event_id != second_receipt.audit_event_id
++    assert second_receipt.event_seq > first_receipt.event_seq
++    assert store.domain_event_count() == 1
++    assert store.knowledge_high_watermark() == 1
++    # Both final audit events reference the same single domain event.
++    first_outcome = outcome_of(audit, first.invocation_id)
++    second_outcome = outcome_of(audit, second.invocation_id)
++    assert first_outcome["linked_domain_event_id"] == original.domain_event_id
++    assert second_outcome["linked_domain_event_id"] == original.domain_event_id
++
++
++# ------------------------------------------------------------------ hash chain
++
++
++def test_hash_chain_verifies_for_a_clean_store(store: EventStore) -> None:
++    for index in range(5):
++        store.append_domain(node_event(build_node(f"n-{index}")), idempotency_key=f"k{index}", expected_version=None)
++    report = store.verify_chain()
++    assert report.ok is True
++    assert report.checked == 5
++    assert report.first_bad_seq is None
++
++
++def test_hash_chain_detects_tampering(store: EventStore) -> None:
++    for index in range(3):
++        store.append_domain(node_event(build_node(f"n-{index}")), idempotency_key=f"k{index}", expected_version=None)
++    assert store.verify_chain().ok is True
++
++    # Defense in depth: the append-only trigger blocks the write first.
++    with pytest.raises(sqlite3.IntegrityError):
++        store.execute_raw("UPDATE event_log SET payload_json = '{}' WHERE event_seq = 2")
++
++    # Bypass the trigger on a consistent copy and tamper; the hash chain must notice.
++    tampered = Path(store.db_path).with_suffix(".tampered.sqlite3")
++    source = sqlite3.connect(store.db_path)
++    target = sqlite3.connect(tampered)
++    try:
++        source.backup(target)
++    finally:
++        source.close()
++        target.close()
++    connection = sqlite3.connect(tampered)
++    try:
++        connection.execute("DROP TRIGGER event_log_no_update")
++        connection.execute('UPDATE event_log SET payload_json = \'{"kind":"node.upsert"}\' WHERE event_seq = 2')
++        connection.commit()
++    finally:
++        connection.close()
++
++    tampering_store = EventStore(tampered)
++    try:
++        report = tampering_store.verify_chain()
++        assert report.ok is False
++        assert report.first_bad_seq == 2
++    finally:
++        tampering_store.close()
++
++
++def test_domain_and_audit_history_are_append_only(store: EventStore) -> None:
++    store.append_domain(node_event(build_node("n-1")), idempotency_key="k1", expected_version=None)
++    audit = AuditLog(store)
++    invocation = make_invocation("k2")
++    audit.begin(invocation)
++    audit.complete(invocation.invocation_id, InvocationOutcome(status="success", duration_ms=1))
++
++    for statement in (
++        "UPDATE event_log SET actor = 'x'",
++        "DELETE FROM event_log",
++        "UPDATE node_revision SET payload_json = '{}'",
++        "DELETE FROM node_revision",
++        "UPDATE invocation_journal SET audit_event_id = 'x' WHERE status = 'complete'",
++    ):
++        with pytest.raises(sqlite3.IntegrityError):
++            store.execute_raw(statement)
++
++    # The append-only history only ever grows.
++    assert store.event_count() == 2
++    assert store.domain_event_count() == 1
++    assert store.audit_event_count() == 1
++
++
++# ------------------------------------------------------------ exactly-once audit
++
++
++def test_one_final_audit_event_per_successful_invocation(store: EventStore) -> None:
++    audit = AuditLog(store)
++    invocation = make_invocation("k1")
++    journal = audit.begin(invocation)
++    assert journal.status == "in_progress"
++    receipt = audit.complete(invocation.invocation_id, InvocationOutcome(status="success", duration_ms=3))
++    assert receipt.audit_event_id == invocation.audit_event_id
++    assert receipt.status == "success"
++    assert store.audit_event_count() == 1
++    assert store.event_high_watermark() == 1
++    assert store.knowledge_high_watermark() == 0
++
++
++def test_one_final_audit_event_per_validation_failure(store: EventStore) -> None:
++    audit = AuditLog(store)
++    invocation = make_invocation("k1")
++    audit.begin(invocation)
++    receipt = audit.complete(
++        invocation.invocation_id,
++        InvocationOutcome(status="failure", duration_ms=2, error="INVALID_DOMAIN"),
++    )
++    assert receipt.status == "failure"
++    assert store.audit_event_count() == 1
++    assert outcome_of(audit, invocation.invocation_id)["error"] == "INVALID_DOMAIN"
++
++
++def test_one_final_audit_event_per_projection_failure(store: EventStore) -> None:
++    audit = AuditLog(store)
++    invocation = make_invocation("k1")
++    audit.begin(invocation)
++    receipt = audit.complete(
++        invocation.invocation_id,
++        InvocationOutcome(status="failure", duration_ms=4, error="PROJECTION_FAILED", projection_outcome="failed"),
++    )
++    assert receipt.status == "failure"
++    assert store.audit_event_count() == 1
++    assert outcome_of(audit, invocation.invocation_id)["projection_outcome"] == "failed"
++
++
++def test_audit_complete_is_exactly_once(store: EventStore) -> None:
++    audit = AuditLog(store)
++    invocation = make_invocation("k1")
++    audit.begin(invocation)
++    first = audit.complete(invocation.invocation_id, InvocationOutcome(status="success", duration_ms=1))
++    second = audit.complete(invocation.invocation_id, InvocationOutcome(status="success", duration_ms=1))
++    assert second.event_seq == first.event_seq
++    assert store.audit_event_count() == 1
++    assert store.journal_status(invocation.invocation_id) == "complete"
++
++
++def test_complete_requires_a_known_invocation(store: EventStore) -> None:
++    audit = AuditLog(store)
++    with pytest.raises(UnknownInvocation):
++        audit.complete("does-not-exist", InvocationOutcome(status="success", duration_ms=1))
++
++
++def test_write_receipt_links_domain_and_audit(store: EventStore) -> None:
++    invocation = make_invocation("k1")
++    receipt = store.commit(node_event(build_node("n-1")), invocation=invocation, expected_version=None)
++    assert receipt.domain_event_id
++    assert receipt.node_version == 1
++    assert receipt.knowledge_seq == 1
++    assert receipt.audit_event_id == invocation.audit_event_id
++    assert receipt.audit_event_seq > receipt.event_seq
++    assert receipt.idempotent_replay is False
++    assert receipt.projection_version is None
++    assert receipt.source_knowledge_high_watermark == 1
++
++    store.set_projection_version("gen-abc")
++    again = store.commit(node_event(build_node("n-2")), invocation=make_invocation("k2"), expected_version=None)
++    assert again.projection_version == "gen-abc"
++
++
++def test_commit_records_one_failure_audit_when_the_domain_write_conflicts(store: EventStore) -> None:
++    store.append_domain(node_event(build_node("n-1")), idempotency_key="setup", expected_version=None)
++    invocation = make_invocation("k1")
++    with pytest.raises(VersionConflict):
++        store.commit(node_event(build_node("n-1")), invocation=invocation, expected_version=0)
++
++    audit = AuditLog(store)
++    assert store.audit_event_count() == 1
++    assert store.journal_status(invocation.invocation_id) == "complete"
++    assert outcome_of(audit, invocation.invocation_id)["status"] == "failure"
++    assert audit.recover_incomplete() == []
++
++
++# --------------------------------------------------------- crash recovery
++
++
++def test_incomplete_journal_is_recovered_exactly_once(store: EventStore) -> None:
++    audit = AuditLog(store)
++    committed = make_invocation("k1")
++    audit.begin(committed)
++    domain = store.append_domain(node_event(build_node("n-1")), idempotency_key="k1", expected_version=None)
++    # Simulate a crash: the invocation journal is durable but never completed.
++    assert store.journal_status(committed.invocation_id) == "in_progress"
++
++    orphan = make_invocation("k2")
++    audit.begin(orphan)
++
++    repaired: list[str] = []
++    receipts = audit.recover_incomplete(projection_repair=lambda: repaired.append("ran"))
++
++    assert repaired == ["ran"]
++    assert len(receipts) == 2
++    assert store.audit_event_count() == 2
++    assert store.domain_event_count() == 1
++    assert store.journal_status(committed.invocation_id) == "complete"
++    assert store.journal_status(orphan.invocation_id) == "complete"
++
++    outcomes = {receipt.invocation_id: receipt.status for receipt in receipts}
++    assert outcomes[committed.invocation_id] == "success"
++    assert outcomes[orphan.invocation_id] == "failure"
++    assert outcome_of(audit, committed.invocation_id)["linked_domain_event_id"] == domain.domain_event_id
++    assert outcome_of(audit, orphan.invocation_id)["error"] == "INTERRUPTED_BEFORE_COMMIT"
++
++    # Recovery is idempotent: nothing new is appended on a second pass.
++    assert audit.recover_incomplete() == []
++    assert store.audit_event_count() == 2
++    assert store.domain_event_count() == 1
++
++
++def test_crash_recovery_never_duplicates_domain_events(store: EventStore) -> None:
++    audit = AuditLog(store)
++    invocation = make_invocation("k1")
++    audit.begin(invocation)
++    original = store.append_domain(node_event(build_node("n-1")), idempotency_key="k1", expected_version=None)
++    audit.recover_incomplete()
++    replay = store.append_domain(node_event(build_node("n-1")), idempotency_key="k1", expected_version=None)
++    assert replay.idempotent_replay is True
++    assert replay.domain_event_id == original.domain_event_id
++    assert store.domain_event_count() == 1
++
++
++def test_projection_repair_failure_is_recorded_as_a_failure(store: EventStore) -> None:
++    audit = AuditLog(store)
++    invocation = make_invocation("k1")
++    audit.begin(invocation)
++
++    def failing_repair() -> None:
++        raise RuntimeError("projection offline")
++
++    receipts = audit.recover_incomplete(projection_repair=failing_repair)
++    assert len(receipts) == 1
++    assert receipts[0].status == "failure"
++    assert store.audit_event_count() == 1
++
++
++# ------------------------------------------------------- source versions
++
++
++def write_corpus(root: Path, files: dict[str, str]) -> None:
++    for relative, content in files.items():
++        target = root / relative
++        target.parent.mkdir(parents=True, exist_ok=True)
++        target.write_text(content, encoding="utf-8")
++
++
++def test_source_version_is_hash_based_and_idempotent(store: EventStore, tmp_path: Path) -> None:
++    source = tmp_path / "SOUL.md"
++    source.write_text("identity\ncompliance\n", encoding="utf-8")
++    registry = SourceRegistry(store)
++
++    first = registry.observe(source, SourceKind.SOUL_MD, PARSER_VERSIONS)
++    assert first.content_sha256 == hashlib.sha256(source.read_bytes()).hexdigest()
++    assert first.byte_length == len(source.read_bytes())
++    assert first.char_length == len(source.read_text(encoding="utf-8"))
++    assert first.line_count == 2
++    assert first.source_state is SourceState.CURRENT
++
++    second = registry.observe(source, SourceKind.SOUL_MD, PARSER_VERSIONS)
++    assert second.source_version_id == first.source_version_id
++    assert store.source_version_count() == 1
++
++
++def test_corpus_manifest_hash_and_counts(store: EventStore, tmp_path: Path) -> None:
++    corpus = tmp_path / "soul"
++    write_corpus(corpus, {"01-a.md": "a\n", "02-b.md": "b\nb\n"})
++    registry = SourceRegistry(store)
++    version = registry.observe(corpus, SourceKind.SOUL_CORPUS, PARSER_VERSIONS)
++
++    assert version.file_count == 2
++    assert version.line_count == 3
++    expected_manifest = hashlib.sha256()
++    for entry in sorted(version.file_manifest, key=lambda item: item.path):
++        expected_manifest.update(f"{entry.path}\0{entry.sha256}\n".encode())
++        assert entry.byte_length > 0
++    assert version.manifest_hash == expected_manifest.hexdigest()
++
++
++def test_detect_change_returns_none_when_unchanged(store: EventStore, tmp_path: Path) -> None:
++    source = tmp_path / "SOUL.md"
++    source.write_text("stable\n", encoding="utf-8")
++    registry = SourceRegistry(store)
++    registry.observe(source, SourceKind.SOUL_MD, PARSER_VERSIONS)
++
++    offer = registry.detect_change(source, SourceKind.SOUL_MD, PARSER_VERSIONS)
++    assert offer is None
++    assert registry.relearn_state() is None
++
++
++def test_detect_change_offers_relearn_without_selecting_a_mode(store: EventStore, tmp_path: Path) -> None:
++    source = tmp_path / "SOUL.md"
++    source.write_text("old\n", encoding="utf-8")
++    registry = SourceRegistry(store)
++    previous = registry.observe(source, SourceKind.SOUL_MD, PARSER_VERSIONS)
++
++    source.write_text("new content\n", encoding="utf-8")
++    offer = registry.detect_change(source, SourceKind.SOUL_MD, PARSER_VERSIONS)
++
++    assert isinstance(offer, RelearnOffer)
++    assert offer.previous_source_version_id == previous.source_version_id
++    assert offer.current_source_version_id != previous.source_version_id
++    assert offer.mode_options == ("RESET", "ACCUMULATE")
++    assert offer.default_action == "NONE"
++    assert offer.requires_operator_decision is True
++    assert offer.selected_mode is None
++    assert offer.diff.changed == ("SOUL.md",)
++    assert registry.relearn_state() == "RELEARN_PENDING"
++    assert store.source_version_count() == 2
++    # Re-detecting the same content is a no-op: no second version or offer.
++    assert registry.detect_change(source, SourceKind.SOUL_MD, PARSER_VERSIONS) is None
++    assert store.source_version_count() == 2
++
++
++def test_manifest_drift_detects_added_changed_and_removed_files(store: EventStore, tmp_path: Path) -> None:
++    corpus = tmp_path / "soul"
++    write_corpus(corpus, {"01-a.md": "a\n", "02-b.md": "b\n", "03-c.md": "c\n"})
++    registry = SourceRegistry(store)
++    registry.observe(corpus, SourceKind.SOUL_CORPUS, PARSER_VERSIONS)
++
++    (corpus / "02-b.md").write_text("b changed\n", encoding="utf-8")
++    (corpus / "03-c.md").unlink()
++    write_corpus(corpus, {"04-d.md": "d\n"})
++
++    offer = registry.detect_change(corpus, SourceKind.SOUL_CORPUS, PARSER_VERSIONS)
++    assert offer is not None
++    assert offer.diff.added == ("04-d.md",)
++    assert offer.diff.changed == ("02-b.md",)
++    assert offer.diff.removed == ("03-c.md",)
++    assert offer.diff.unchanged_count == 1
++
++
++def test_parser_version_change_alone_offers_relearn(store: EventStore, tmp_path: Path) -> None:
++    source = tmp_path / "SOUL.md"
++    source.write_text("stable\n", encoding="utf-8")
++    registry = SourceRegistry(store)
++    registry.observe(source, SourceKind.SOUL_MD, PARSER_VERSIONS)
++
++    changed = PARSER_VERSIONS.model_copy(update={"normalization_version": "2.0.0"})
++    offer = registry.detect_change(source, SourceKind.SOUL_MD, changed)
++    assert offer is not None
++    assert offer.compatibility.normalization_version_changed is True
++    assert offer.compatibility.parser_version_changed is False
++
++
++def test_supersede_and_delete_retain_the_old_version(store: EventStore, tmp_path: Path) -> None:
++    source = tmp_path / "SOUL.md"
++    source.write_text("v1\n", encoding="utf-8")
++    registry = SourceRegistry(store)
++    first = registry.observe(source, SourceKind.SOUL_MD, PARSER_VERSIONS)
++
++    source.write_text("v2\n", encoding="utf-8")
++    second = registry.observe(source, SourceKind.SOUL_MD, PARSER_VERSIONS)
++    superseded = registry.supersede(first.source_version_id, second.source_version_id)
++    assert superseded.source_state is SourceState.SUPERSEDED
++    assert superseded.superseded_by == second.source_version_id
++    active = registry.active(SourceKind.SOUL_MD)
++    assert active is not None
++    assert active.source_version_id == second.source_version_id
++    # Retention: the superseded row is still present.
++    assert store.retained_source_version(first.source_version_id) is not None
++
++    source.write_text("v3\n", encoding="utf-8")
++    third = registry.observe(source, SourceKind.SOUL_MD, PARSER_VERSIONS)
++    deleted = registry.mark_deleted(third.source_version_id)
++    assert deleted.source_state is SourceState.DELETED
++    assert store.retained_source_version(third.source_version_id) is not None
++    assert store.source_version_count() == 3
++
++
++# ------------------------------------------------------------- concurrency
++
++
++def test_concurrent_sqlite_readers_and_writers(tmp_path: Path) -> None:
++    db_path = tmp_path / "concurrent.sqlite3"
++    seed = EventStore(db_path)
++    seed.close()
++
++    writers = 4
++    per_writer = 20
++    failures: list[BaseException] = []
++
++    def writer(index: int) -> None:
++        instance = EventStore(db_path)
++        try:
++            for offset in range(per_writer):
++                node_id = f"w{index}-n{offset}"
++                instance.append_domain(
++                    node_event(build_node(node_id)),
++                    idempotency_key=f"w{index}-{offset}",
++                    expected_version=None,
++                )
++        except BaseException as error:  # noqa: BLE001 - recorded and asserted below
++            failures.append(error)
++        finally:
++            instance.close()
++
++    def reader() -> None:
++        instance = EventStore(db_path)
++        try:
++            last = 0
++            for _ in range(40):
++                watermark = instance.event_high_watermark()
++                assert watermark >= last
++                last = watermark
++                assert list(instance.replay_domain())
++        except BaseException as error:  # noqa: BLE001 - recorded and asserted below
++            failures.append(error)
++        finally:
++            instance.close()
++
++    threads = [threading.Thread(target=writer, args=(index,)) for index in range(writers)]
++    threads += [threading.Thread(target=reader) for _ in range(2)]
++    for thread in threads:
++        thread.start()
++    for thread in threads:
++        thread.join(timeout=60)
++
++    assert failures == []
++    final = EventStore(db_path)
++    try:
++        total = writers * per_writer
++        assert final.domain_event_count() == total
++        assert final.event_count() == total
++        assert final.knowledge_high_watermark() == total
++        assert final.verify_chain().ok is True
++        sequences = sorted(final.event_sequences())
++        assert sequences == list(range(1, total + 1))
++    finally:
++        final.close()
++
++
++def test_concurrent_readers_see_a_monotonic_watermark(tmp_path: Path) -> None:
++    db_path = tmp_path / "monotonic.sqlite3"
++    store = EventStore(db_path)
++    try:
++        for index in range(30):
++            store.append_domain(
++                node_event(build_node(f"n-{index}")), idempotency_key=f"k{index}", expected_version=None
++            )
++        reader = EventStore(db_path)
++        try:
++            seen = [reader.event_high_watermark() for _ in range(10)]
++        finally:
++            reader.close()
++        assert seen == sorted(seen)
++        assert seen[-1] == 30
++    finally:
++        store.close()
