@@ -1,0 +1,68 @@
+=== full-ingest wall (3 reps, v7 current) ===
+rep0: wall=2.185s bytes=1941504
+rep1: wall=1.921s bytes=1941504
+rep2: wall=1.892s bytes=1941504
+
+=== edge insert microbenchmark (v6 vs v7) ===
+edge workload: 2750 rows
+v6_insert_or_ignore: first=58.7ms dedup=21.5ms (21.3us/7.8us per edge) rows=2750
+v7_where_not_exists: first=75.9ms dedup=31.3ms (27.6us/11.4us per edge) rows=2750
+
+=== store open/validation cost ===
+{
+  "open_median_ms": 3.0035469972062856,
+  "open_min_ms": 2.1190469851717353,
+  "open_max_ms": 3.8099969970062375
+}
+
+=== cProfile top-40 cumulative ===
+cProfile ingest wall=2.606s
+         951758 function calls (942611 primitive calls) in 2.562 seconds
+
+   Ordered by: cumulative time
+   List reduced from 461 to 40 due to restriction <40>
+
+   ncalls  tottime  percall  cumtime  percall filename:lineno(function)
+        1    0.000    0.000    2.605    2.605 /root/know-your-context/src/know_your_context/http_api.py:681(run_ingest_verb)
+        1    0.008    0.008    2.566    2.566 /root/know-your-context/src/know_your_context/ingest/pipeline.py:668(ingest_path)
+       48    0.000    0.000    2.517    0.052 /root/know-your-context/src/know_your_context/ingest/pipeline.py:1068(_analyze_stream)
+     12/6    0.002    0.000    2.210    0.368 {method 'get' of '_queue.SimpleQueue' objects}
+        1    0.000    0.000    2.203    2.203 /root/.local/share/uv/python/cpython-3.14.9-linux-x86_64-gnu/lib/python3.14/concurrent/futures/_base.py:672(__exit__)
+        1    0.000    0.000    2.203    2.203 /root/.local/share/uv/python/cpython-3.14.9-linux-x86_64-gnu/lib/python3.14/concurrent/futures/thread.py:254(shutdown)
+        2    0.000    0.000    2.203    1.101 /root/.local/share/uv/python/cpython-3.14.9-linux-x86_64-gnu/lib/python3.14/threading.py:1097(join)
+        2    0.000    0.000    2.203    1.101 {method 'join' of '_thread._ThreadHandle' objects}
+      2/1    0.000    0.000    2.203    2.203 /root/.local/share/uv/python/cpython-3.14.9-linux-x86_64-gnu/lib/python3.14/threading.py:1030(_bootstrap)
+      2/1    0.000    0.000    2.203    2.203 /root/.local/share/uv/python/cpython-3.14.9-linux-x86_64-gnu/lib/python3.14/threading.py:1065(_bootstrap_inner)
+      2/1    0.000    0.000    2.203    2.203 {method 'run' of '_contextvars.Context' objects}
+      2/1    0.000    0.000    2.202    2.202 /root/.local/share/uv/python/cpython-3.14.9-linux-x86_64-gnu/lib/python3.14/threading.py:1013(run)
+      2/1    0.000    0.000    2.202    2.202 /root/.local/share/uv/python/cpython-3.14.9-linux-x86_64-gnu/lib/python3.14/concurrent/futures/thread.py:97(_worker)
+        1    0.001    0.001    2.202    2.202 /root/know-your-context/src/know_your_context/ingest/pipeline.py:752(_run)
+       47    0.003    0.000    1.674    0.036 /root/know-your-context/src/know_your_context/ingest/pipeline.py:1139(_commit_analyzed)
+        1    0.001    0.001    1.421    1.421 /root/know-your-context/src/know_your_context/ingest/pipeline.py:849(_run_phase_c)
+7962/5309    0.020    0.000    1.198    0.000 /root/know-your-context/.venv/lib/python3.14/site-packages/pydantic/main.py:270(__init__)
+       45    0.037    0.001    0.844    0.019 /root/know-your-context/src/know_your_context/ingest/pipeline.py:1466(_collect_proposal_nodes)
+    10156    0.824    0.000    0.826    0.000 {method 'execute' of 'sqlite3.Connection' objects}
+     47/6    0.002    0.000    0.702    0.117 /root/.local/share/uv/python/cpython-3.14.9-linux-x86_64-gnu/lib/python3.14/concurrent/futures/thread.py:81(run)
+     47/6    0.001    0.000    0.673    0.112 /root/.local/share/uv/python/cpython-3.14.9-linux-x86_64-gnu/lib/python3.14/concurrent/futures/thread.py:71(run)
+7962/5309    0.092    0.000    0.467    0.000 {method 'validate_python' of 'pydantic_core._pydantic_core.SchemaValidator' objects}
+        1    0.004    0.004    0.466    0.466 /root/know-your-context/src/know_your_context/ingest/pipeline.py:897(_retry_failed_refs)
+     2434    0.016    0.000    0.461    0.000 /root/know-your-context/src/know_your_context/store.py:2329(failed_unresolved_refs)
+        2    0.000    0.000    0.414    0.207 /root/know-your-context/src/know_your_context/ingest/pipeline.py:862(_flush)
+       45    0.000    0.000    0.377    0.008 /root/know-your-context/src/know_your_context/ingest/pipeline.py:1225(_write)
+       45    0.016    0.000    0.377    0.008 /root/know-your-context/src/know_your_context/ingest/pipeline.py:1306(_write_batch)
+       41    0.003    0.000    0.324    0.008 /root/know-your-context/src/know_your_context/ingest/documents.py:832(extract_document)
+     47/6    0.006    0.000    0.321    0.054 /root/know-your-context/src/know_your_context/ingest/pipeline.py:1096(<lambda>)
+     47/6    0.007    0.000    0.310    0.052 /root/know-your-context/src/know_your_context/ingest/pipeline.py:1100(_analyze_one)
+     7049    0.009    0.000    0.300    0.000 {built-in method builtins.next}
+  205/202    0.002    0.000    0.281    0.001 {method '__enter__' of '_thread.lock' objects}
+       41    0.041    0.001    0.260    0.006 /root/know-your-context/src/know_your_context/ingest/documents.py:497(_extract_markdown)
+        1    0.010    0.010    0.259    0.259 /root/know-your-context/src/know_your_context/ingest/pipeline.py:1410(_auto_review)
+    38690    0.040    0.000    0.257    0.000 /root/know-your-context/src/know_your_context/ingest/pipeline.py:583(_field)
+      365    0.006    0.000    0.244    0.001 /root/know-your-context/src/know_your_context/store.py:1907(get_file)
+     2652    0.015    0.000    0.229    0.000 /root/know-your-context/src/know_your_context/autoreview.py:198(scan_text)
+     2652    0.005    0.000    0.227    0.000 /root/know-your-context/src/know_your_context/graph_model.py:471(_bridge_and_position_rules)
+       53    0.000    0.000    0.215    0.004 /root/.local/share/uv/python/cpython-3.14.9-linux-x86_64-gnu/lib/python3.14/concurrent/futures/_base.py:632(result_iterator)
+       47    0.001    0.000    0.215    0.005 /root/.local/share/uv/python/cpython-3.14.9-linux-x86_64-gnu/lib/python3.14/concurrent/futures/_base.py:309(_result_or_cancel)
+
+
+
