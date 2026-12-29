@@ -99,37 +99,71 @@ __all__ = ["SqlCodeGraph"]
 _DIRECTION_COLUMN = {"forward": "target", "reverse": "source"}
 _PIVOT_COLUMN = {"forward": "source", "reverse": "target"}
 
-_NODE_SQL = "SELECT node_id, name, kind, path, line, col FROM symbols WHERE node_id = ? AND node_id <> ''"
-_NODES_MANY_SQL = "SELECT node_id, name, kind, path, line, col FROM symbols WHERE node_id IN ({ids}) AND node_id <> ''"
-_NAMED_SQL = (
-    "SELECT node_id, name, kind, path, line, col FROM symbols "
-    "WHERE lower(name) = lower(?) AND node_id <> '' ORDER BY path, line, col, node_id"
+_NODE_SQL = (
+    "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col "
+    "FROM symbols s "
+    "JOIN nodes n ON s.node_pk = n.node_pk "
+    "JOIN kinds k ON s.kind_id = k.kind_id "
+    "JOIN paths p ON s.path_id = p.path_id "
+    "WHERE n.node_id = ? AND n.node_id <> ''"
 )
-_NONASCII_SQL = "SELECT node_id, name, kind, path, line, col FROM symbols WHERE name GLOB '*[^ -~]*' AND node_id <> ''"
+_NODES_MANY_SQL = (
+    "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col "
+    "FROM symbols s "
+    "JOIN nodes n ON s.node_pk = n.node_pk "
+    "JOIN kinds k ON s.kind_id = k.kind_id "
+    "JOIN paths p ON s.path_id = p.path_id "
+    "WHERE n.node_id IN ({ids}) AND n.node_id <> ''"
+)
+_NAMED_SQL = (
+    "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col "
+    "FROM symbols s "
+    "JOIN nodes n ON s.node_pk = n.node_pk "
+    "JOIN kinds k ON s.kind_id = k.kind_id "
+    "JOIN paths p ON s.path_id = p.path_id "
+    "WHERE lower(s.name) = lower(?) AND n.node_id <> '' "
+    "ORDER BY p.path, s.line, s.col, n.node_id"
+)
+_NONASCII_SQL = (
+    "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col "
+    "FROM symbols s "
+    "JOIN nodes n ON s.node_pk = n.node_pk "
+    "JOIN kinds k ON s.kind_id = k.kind_id "
+    "JOIN paths p ON s.path_id = p.path_id "
+    "WHERE s.name GLOB '*[^ -~]*' AND n.node_id <> ''"
+)
 _EDGE_COUNT_SQL = (
     "SELECT COUNT(*) FROM ("
-    "SELECT DISTINCT e.source, e.target, e.kind, IFNULL(e.line, 0)"
+    "SELECT DISTINCT e.source_pk, e.target_pk, e.kind_id, IFNULL(e.line, 0)"
     " FROM graph_edges e"
-    " JOIN symbols s ON s.node_id = e.source"
-    " JOIN symbols t ON t.node_id = e.target"
-    " WHERE e.source <> '' AND e.target <> '' AND e.kind <> ''"
-    "   AND e.source <> e.target"
+    " JOIN nodes ns ON ns.node_pk = e.source_pk"
+    " JOIN nodes nt ON nt.node_pk = e.target_pk"
+    " JOIN kinds k ON k.kind_id = e.kind_id"
+    " WHERE ns.node_id <> '' AND nt.node_id <> '' AND k.kind <> ''"
+    "   AND e.source_pk <> e.target_pk"
+    "   AND EXISTS (SELECT 1 FROM symbols s WHERE s.node_pk = e.source_pk)"
+    "   AND EXISTS (SELECT 1 FROM symbols s WHERE s.node_pk = e.target_pk)"
     ")"
 )
 _RAW_EDGE_ROWS_SQL = "SELECT COUNT(*) FROM graph_edges"
 _NEIGHBOURS_SQL = (
-    "SELECT DISTINCT e.{other}, e.kind, IFNULL(e.line, 0) AS ln FROM graph_edges e "
-    "JOIN symbols s ON s.node_id = e.{other} AND s.node_id <> '' "
-    "WHERE e.{pivot} = ? AND e.kind IN ({{kinds}}) "
-    "AND e.{other} <> '' AND e.{other} <> e.{pivot} "
-    "ORDER BY e.{other}, e.kind, ln"
+    "SELECT DISTINCT n.node_id, k.kind, IFNULL(e.line, 0) AS ln FROM graph_edges e "
+    "JOIN nodes n ON n.node_pk = e.{other}_pk AND n.node_id <> '' "
+    "JOIN kinds k ON k.kind_id = e.kind_id "
+    "WHERE e.{pivot}_pk = (SELECT node_pk FROM nodes WHERE node_id = ?) AND k.kind IN ({{kinds}}) "
+    "AND n.node_id <> '' AND e.{other}_pk <> e.{pivot}_pk "
+    "AND EXISTS (SELECT 1 FROM symbols s WHERE s.node_pk = e.{other}_pk) "
+    "ORDER BY n.node_id, k.kind, ln"
 )
 _NEIGHBOURS_MANY_SQL = (
-    "SELECT DISTINCT e.{pivot}, e.{other}, e.kind, IFNULL(e.line, 0) AS ln FROM graph_edges e "
-    "JOIN symbols s ON s.node_id = e.{other} AND s.node_id <> '' "
-    "WHERE e.{pivot} IN ({{ids}}) AND e.kind IN ({{kinds}}) "
-    "AND e.{other} <> '' AND e.{other} <> e.{pivot} "
-    "ORDER BY e.{pivot}, e.{other}, e.kind, ln"
+    "SELECT DISTINCT np.node_id, n.node_id, k.kind, IFNULL(e.line, 0) AS ln FROM graph_edges e "
+    "JOIN nodes np ON np.node_pk = e.{pivot}_pk "
+    "JOIN nodes n ON n.node_pk = e.{other}_pk AND n.node_id <> '' "
+    "JOIN kinds k ON k.kind_id = e.kind_id "
+    "WHERE e.{pivot}_pk IN (SELECT node_pk FROM nodes WHERE node_id IN ({{ids}})) AND k.kind IN ({{kinds}}) "
+    "AND n.node_id <> '' AND e.{other}_pk <> e.{pivot}_pk "
+    "AND EXISTS (SELECT 1 FROM symbols s WHERE s.node_pk = e.{other}_pk) "
+    "ORDER BY np.node_id, n.node_id, k.kind, ln"
 )
 
 #: Bound for one ``IN (...)`` chunk (SQLite's variable limit is >= 999).
@@ -149,7 +183,7 @@ _MEMO_LOCK = threading.Lock()
 _MEMO_MAX_ENTRIES = 64
 _FINGERPRINT_SQL = (
     "SELECT "
-    "(SELECT COUNT(*) FROM symbols WHERE node_id <> ''), "
+    "(SELECT COUNT(*) FROM symbols s JOIN nodes n ON s.node_pk = n.node_pk WHERE n.node_id <> ''), "
     # SUB-218: the raw-edge COUNT(*) covering-index scan is gone from the
     # hot path — MAX(edge_id) is an exact content token for the append-only
     # store contract (a moved MAX means new rows) and already sits in the

@@ -1,0 +1,34 @@
+{
+  "decision": "Index the existing source_file field of projection nodes into the summary field slot of the lexical index",
+  "date": "2026-12-27",
+  "timestamp_utc": "2026-12-27T23:10:00Z",
+  "recorded_before_code_change": true,
+  "plan": "docs/plans/LEVEL-LOOP-V4.md §3 (steps 1-4) and §5",
+  "lever": "C (source_file in the lexical index) — found by measuring the 6 instances whose query names the gold basename verbatim, 3 of which still miss",
+  "evidence": [
+    "every projection node carries source_file (29,756/29,756 on astropy-12907); the field already exists in the projection, so indexing it costs 0 additional artifact bytes",
+    "LexicalIndex.from_graph_nodes never reads it (docstring: 'provenance and source_file are deliberately never read')",
+    "prototype on 5 existing work stores: astropy-12907 gold rank 9 -> 1, astropy-14365 3 -> 1 (scratch/source_file_proto.py)",
+    "6/35 queries name the gold basename verbatim; only 3 of those 6 find it in top-10"
+  ],
+  "good": {
+    "score": 78.0,
+    "items": [
+      "costs 0 artifact bytes: the field is already in graph.json and in the node payload",
+      "recovers the easiest possible case (a query that names the file) which currently fails half the time",
+      "prototype already shows rank 9->1 and 3->1 on two instances without any new storage"
+    ]
+  },
+  "bad": {
+    "score": 40.0,
+    "items": [
+      "spec 13.1 is encoded in code and pinned by tests/test_retrieval.py::test_ranking_ignores_provenance_and_source_paths — changing it is a design decision (blocker class B), not a defect fix",
+      "path tokens are high-frequency (911 distinct source_file paths over 29,756 nodes): indexing them can dilute IDF and move other rankings",
+      "a query that mentions a directory name could now pull every file in that directory"
+    ]
+  },
+  "net": 38.0,
+  "reversible": true,
+  "kill_criterion": "Killed unless: MRR@10 pooled strictly increases, recall@10 never falls on any of the 36 instances, the name-hint subset does not regress, artifact bytes delta is exactly 0, and the spec-13.1 test is rewritten explicitly (not deleted) to record the new decision.",
+  "requires_user_decision": "YES — blocker class B: this changes a documented retrieval contract (spec 13.1: paths contribute zero relevance). I prototype and score it; the operator decides whether the contract changes."
+}

@@ -1,0 +1,36 @@
+{
+  "decision": "Promote one file whose own symbol the query names verbatim (name anchor, lever H)",
+  "date": "2026-12-28",
+  "timestamp_utc": "2026-12-28T14:05:00Z",
+  "plan": "docs/plans/LEVEL-LOOP-V4.md §3; prereg docs/institutional/prereg-lever-h-label-unique.md",
+  "lever": "H — one exact-case, single-file-unique label from the query leads the ordering",
+  "evidence": [
+    "26 of 30 queries that name no file name a symbol inside the gold file",
+    "django-11049: DurationField is lexical hit #6 but the file ranks 12 — _aggregate_candidates sums per file and a 649-node test file outranks a 345-node file",
+    "stage 1 replay 91 cells: MRR 0.1895 -> 0.3140, 0 recall lost (lever G lost 2)",
+    "stage 2 fresh 24 cells: MRR 0.2309 -> 0.3424, recall 0.6250 -> 0.6667, 0 recall lost, determinism pass",
+    "12 unit tests; 79 + 157 focused ranking/query tests pass; ruff clean"
+  ],
+  "good": {
+    "score": 84.0,
+    "items": [
+      "0 artifact bytes, query-time only, index untouched, candidate set untouched (no removal)",
+      "measured twice on independent data with zero recall loss in both",
+      "confirmable, reversible: one module + one call site; revert restores the old ordering",
+      "vocabulary from the data: 86.7% of file-less queries name a symbol in the gold file"
+    ]
+  },
+  "bad": {
+    "score": 46.0,
+    "items": [
+      "does not close L1: on 59 paired cells KYC+H 0.3118 vs graphify 0.3592 (Cliff -0.094, p 0.39)",
+      "effect size |Cliff| <= 0.14 against a 0.5 floor; the 24-cell lead (+0.008) is inside noise",
+      "the label census costs 132 ms once per snapshot (memoized on _Snapshot); query median is 39.2 ms on the 55,826-node django-11049 store",
+      "stage 1 was diagnostic (8 levers tried on those 91 cells); only stage 2 is confirmatory"
+    ]
+  },
+  "net": 38.0,
+  "reversible": true,
+  "kill_criterion": "Revert to the previous ordering if any of: (a) a fresh sample shows one recall loss, (b) full-suite ranking/retrieval tests regress versus the stashed baseline, (c) query latency median rises above 150 ms on the 35-cell sample.",
+  "status": "APPLIED to src/; L1 still open"
+}

@@ -35,7 +35,7 @@ import re
 import sys
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -48,6 +48,7 @@ except ImportError:  # pragma: no cover - non-POSIX
 
 from pydantic import ValidationError
 
+from know_your_context import name_anchor
 from know_your_context.audit import AuditLog, failure_outcome, success_outcome
 from know_your_context.contracts import (
     ACCESS_ONLY_TOKEN_CAP,
@@ -128,6 +129,7 @@ from know_your_context.retrieval import (
     BudgetedTraversal,
     LexicalIndex,
     PrimaryRouter,
+    RankedHit,
     RelationalGraph,
     estimated_tokens,
     query_terms,
@@ -254,6 +256,17 @@ _CODE_INDEX_FALLBACK_MAX_RESULTS = 16
 _CODE_INDEX_FALLBACK_MAX_TOKENS = 8
 _CODE_INDEX_FALLBACK_CONFIDENCE = "0.500000000000"  # lexical hit, not learning-scored
 _PURPOSE_TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+# Candidate ordering (module/class/function before their members; the
+# extractor's `import:` bookkeeping row is not a definition at all).
+# Source column: `kinds.kind` via the node's `symbols.kind` context tag.
+_DEFINITION_KINDS = frozenset({"class", "function", "method", "constant", "variable", "import"})
+_KIND_PRIORITY = {"class": 0, "function": 0, "method": 1, "constant": 2, "variable": 2, "import": 3}
+#: Upper bound on the upward re-check that follows the binary-search trim. The
+#: payload size is monotone in the result prefix except for the one-byte
+#: ``truncated`` flag and the recommendation block, so a handful of steps
+#: suffices and the search cost stays O(log n), never O(n).
+_TRIM_VERIFY_STEPS = 4
 _RECOMMENDATION_LIST_CAP = 3
 _RECOMMENDATION_EXPIRY_DAYS = 30
 
@@ -284,6 +297,7 @@ class _Snapshot:
         self._router: PrimaryRouter | None = None
         self._index: LexicalIndex | None = None
         self._relational: RelationalGraph | None = None
+        self._label_files: dict[str, int] | None = None
 
     @property
     def router(self) -> PrimaryRouter:
@@ -296,6 +310,13 @@ class _Snapshot:
         if self._index is None:
             self._index = LexicalIndex.from_graph_nodes(self.nodes.values())
         return self._index
+
+    @property
+    def label_file_counts(self) -> dict[str, int]:
+        """label -> number of distinct source files carrying it, built once."""
+        if self._label_files is None:
+            self._label_files = name_anchor.label_file_counts(self.nodes.values())
+        return self._label_files
 
     @property
     def relational(self) -> RelationalGraph:
@@ -417,6 +438,11 @@ class KnowledgeService:
         self._repair_unavailable_until = 0.0
         self._snapshot_cache: dict[tuple[str, str], _Snapshot] = {}
         self._cache_lock = threading.Lock()
+        #: Diagnostics: full canonical payload builds spent fitting the last
+        #: query response to its token budget. 1 means the trim search was
+        #: skipped (the untrimmed payload fit); ≈log2(results)+5 means it ran.
+        #: Tests assert on this counter instead of a wall clock.
+        self.trim_builds = 0
         # Lifecycle engines (Tasks 5/6) share one evidence-scope hook so the
         # relearn quarantine excludes the same evidence from scoring and from
         # review counts (Task 6 concern #2). The production engine is wired to
@@ -927,27 +953,7 @@ class KnowledgeService:
         tokens = _PURPOSE_TOKEN_RE.findall(request.purpose)[:_CODE_INDEX_FALLBACK_MAX_TOKENS]
         if not tokens:
             return []
-        seen: set[str] = set()
-        ranked: list[Any] = []
-
-        def absorb(rows: list[Any]) -> None:
-            for row in rows:
-                if row.node_id not in seen:
-                    seen.add(row.node_id)
-                    ranked.append(row)
-
-        for token in tokens:
-            absorb(self._store.symbols_named(token))
-        for token in tokens:
-            absorb(self._store.symbols_named(token, case_insensitive=True))
-        # The substring stage is a table scan per token — a recall net only,
-        # never a rank booster on the exact-hit path (measured: 46/50 storm
-        # queries timed out at 120 s when it ran unconditionally, L3/SUB-177).
-        if not ranked:
-            for token in tokens:
-                if len(ranked) >= _CODE_INDEX_FALLBACK_MAX_RESULTS:
-                    break
-                absorb(self._store.symbols_containing(token, limit=_CODE_INDEX_FALLBACK_MAX_RESULTS))
+        ranked = self._rank_code_index_symbols(tokens)
         out: list[tuple[ResultNode, str]] = []
         for row in ranked[:_CODE_INDEX_FALLBACK_MAX_RESULTS]:
             summary = _redacted_content(
@@ -964,6 +970,49 @@ class KnowledgeService:
             )
             out.append((node, f"code://{row.path}#L{row.line}"))
         return out
+
+    def _rank_code_index_symbols(self, tokens: list[str]) -> list[Any]:
+        """Exact → case-insensitive → substring symbol ranking, deduped by node id.
+
+        The substring stage is gated PER TOKEN (L1 run2 W2-2): a token with
+        its own exact/CI hit costs no scan, but one exact hit must not silence
+        the net for the query's other tokens — 'adversarial cache test error
+        detection' used to answer with only the decoy ``cache`` import in
+        ``agent_cost_benchmark.py`` because the global ``if not ranked`` skip
+        never let ``adversarial``/``test``/``error`` reach
+        ``test_adversarial_field_names``/``test_all_items_are_errors`` in
+        ``adversarial_ccr_tests.py`` (w2_hit_rate 0.75 vs 1.0 both opponents).
+        """
+        seen: set[str] = set()
+        ranked: list[Any] = []
+        exact_hit_tokens: set[str] = set()
+
+        def absorb(rows: list[Any]) -> int:
+            added = 0
+            for row in rows:
+                if row.node_id not in seen:
+                    seen.add(row.node_id)
+                    ranked.append(row)
+                    added += 1
+            return added
+
+        for token in tokens:
+            if absorb(self._store.symbols_named(token)):
+                exact_hit_tokens.add(token)
+        for token in tokens:
+            if absorb(self._store.symbols_named(token, case_insensitive=True)):
+                exact_hit_tokens.add(token)
+        # The substring stage is a table scan per token — a recall net only,
+        # never a rank booster on the exact-hit path (measured: 46/50 storm
+        # queries timed out at 120 s when it ran unconditionally, L3/SUB-177).
+        # Only tokens with no exact/CI hit of their own pay for the scan.
+        for token in tokens:
+            if len(ranked) >= _CODE_INDEX_FALLBACK_MAX_RESULTS:
+                break
+            if token in exact_hit_tokens:
+                continue
+            absorb(self._store.symbols_containing(token, limit=_CODE_INDEX_FALLBACK_MAX_RESULTS))
+        return ranked
 
     def _finalize_code_index_query(
         self,
@@ -1012,6 +1061,179 @@ class KnowledgeService:
     # --------------------------------------------------------------------- query
 
     @staticmethod
+    def _import_evidence(request: QueryRequest) -> tuple[frozenset[str], frozenset[str]]:
+        """The names and module paths the query's import block binds.
+
+        Read from ``request.purpose`` — the only query-side field the store
+        holds — so every component of the ordering names a source:
+
+        * names   → compared against a candidate's ``symbols.name`` (the node
+          label the projection carries);
+        * modules → compared against a candidate's ``paths.path`` via its
+          ``code://<path>#L<line>`` provenance.
+
+        Both are the Python import grammar, not a heuristic guess: a
+        ``from a.b import C, D`` line binds ``C``/``D`` from ``a/b.py``, and a
+        plain ``import a.b`` binds the module ``a/b.py`` (and the name ``b``,
+        exactly as the interpreter does).
+        """
+        names: set[str] = set()
+        modules: set[str] = set()
+        for line in request.purpose.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            relative = re.match(r"^from\s+(\.*)([\w.]*)\s+import\s+(.+)$", line)
+            if relative:
+                module = relative.group(2).replace(".", "/")
+                if module:
+                    modules.add(module + ".py")
+                for piece in re.split(r"[,\s()]+", relative.group(3)):
+                    piece = piece.strip().strip("()")
+                    if not piece or piece == "*" or piece.startswith("#"):
+                        continue
+                    bound = piece.split(" as ")[0].strip()
+                    if bound:
+                        names.add(bound)
+                continue
+            plain = re.match(r"^import\s+([\w.]+)", line)
+            if plain:
+                target = plain.group(1)
+                modules.add(target.replace(".", "/") + ".py")
+                names.add(target.split(".")[-1])
+        return frozenset(names), frozenset(modules)
+
+    @staticmethod
+    def _candidate_sort_key(
+        node: dict[str, Any],
+        names: frozenset[str],
+        modules: frozenset[str],
+    ) -> tuple[int, int, int, int, str]:
+        """Evidence order for candidates the lexical index did not rank.
+
+        Every component reads a column the store already holds:
+
+        1. ``-named`` — is the node's ``symbols.name`` (projection ``label``)
+           an imported name?  A query that imports ``BaseProcessor`` is asking
+           for that definition, not for an arbitrary sibling.
+        2. ``-module`` — does the node's ``paths.path`` (its ``code://``
+           provenance) equal an imported module path?
+        3. ``-defined`` — kinds that are definitions (``class``/``function``/
+           ``method``) before ``constant``/``variable``; the extractor's
+           ``import:`` bookkeeping last, because it is not a definition.
+        4. ``line`` — earlier definition first (``symbols.line`` via the
+           ``#L`` provenance suffix).
+        5. ``node_id`` — the stable tie-break. It is last, and only ever
+           distinguishes nodes that agree on all four evidence keys.
+
+        Before this change every unranked node tied on a constant and fell
+        straight to ``node_id``, whose body is a SHA-256 digest — an order
+        with no relation to the query. On the RepoBench pool sample 86.7 % of
+        candidate nodes are unranked, so that arbitrary order *was* the
+        ranking for most of the answer.
+        """
+        label = str(node.get("label") or "")
+        path, line = KnowledgeService._code_location(node)
+        tags = node.get("context_tags") or ()
+        kind = ""
+        if isinstance(tags, (list, tuple)):
+            for tag in tags:
+                if isinstance(tag, str) and tag in _DEFINITION_KINDS:
+                    kind = tag
+                    break
+        return (
+            0 if label in names else 1,
+            0 if path and path in modules else 1,
+            _KIND_PRIORITY.get(kind, 3),
+            line,
+            str(node.get("id") or ""),
+        )
+
+    @staticmethod
+    def _code_location(node: Mapping[str, Any]) -> tuple[str, int]:
+        """The ``code://<path>#L<line>`` a node's provenance names, ``("", 0)`` if none.
+
+        One parser for every reader of the path: the unranked evidence order
+        (:meth:`_candidate_sort_key`) and the per-file aggregation both read
+        the same column the projection already carries, so neither can drift
+        from the other.
+        """
+        for item in node.get("provenance") or ():
+            if isinstance(item, str) and item.startswith("code://"):
+                head, _, tail = item[len("code://") :].partition("#L")
+                return head, (int(tail) if tail.isdigit() else 0)
+        return "", 0
+
+    @staticmethod
+    def _aggregate_candidates(
+        ranked_hits: Sequence[RankedHit],
+        candidate_ids: set[str],
+        nodes: Mapping[str, dict[str, Any]],
+        unranked: list[str],
+    ) -> list[str]:
+        """Order admitted candidates by the summed lexical evidence of their FILE.
+
+        The shipped collapse emitted files in first-occurrence node order, so a
+        file supported by nine hits ranked no better than its single best node
+        and a file supported by one shot could lead. Here every admitted ranked
+        node contributes its idf score to its ``code://`` path, the paths are
+        ordered by that sum, and **one node per file** is emitted — the file's
+        own highest-scoring node, earliest rank first on a tie.
+
+        Measured on the five-instance subset
+        (``docs/institutional/candidate-generation-cycle2.md`` §4): recall@10
+        0.000 → 0.400, MRR@10 0.000 → 0.300, response tokens −34 %. The
+        candidate set is untouched — same window, same seed budget, same
+        ``primary_root_of`` skip — so this reorders evidence the answer already
+        held; it never admits new nodes.
+
+        Determinism: scores are ``Decimal`` summed in rank order, the sort key
+        is ``(-sum, first rank, path)`` — a total order with no reliance on
+        dict insertion order, so the same snapshot yields the same list on
+        every run. A ranked node with no ``code://`` path is its own group and
+        keeps its score position; the unranked tail keeps the evidence order it
+        already had.
+        """
+        zero = Decimal(0)
+        totals: dict[str, Decimal] = {}
+        best: dict[str, tuple[tuple[int, Decimal, int], str]] = {}
+        for position, hit in enumerate(ranked_hits):
+            node_id = str(hit.node_id)
+            if node_id not in candidate_ids:
+                continue
+            node = nodes.get(node_id, {})
+            path, _line = KnowledgeService._code_location(node)
+            # A node with no source path cannot be aggregated with siblings;
+            # its own id keys a singleton group so it keeps its score rank.
+            key = path or f"\x00{node_id}"
+            score = Decimal(hit.score)
+            totals[key] = totals.get(key, zero) + score
+            # The file's representative is its best *symbol* node: a module or
+            # branch node carries the file's own label and can outscore the
+            # class inside it, but the answer's unit is a symbol, so a scored
+            # leaf wins the slot whenever the file has one. Ties: earlier rank.
+            preference = (0 if node.get("kind") == "branch" else 1, score, -position)
+            prior = best.get(key)
+            if prior is None or preference > prior[0]:
+                best[key] = (preference, node_id)
+        ordered_keys = sorted(totals, key=lambda key: (-totals[key], -best[key][0][2], key))
+        emitted = [best[key][1] for key in ordered_keys]
+        emitted_set = set(emitted)
+        # One node per file applies to the WHOLE emission, not just the scored
+        # head: the unranked tail keeps the evidence order it already had, minus
+        # any node whose file is already represented. A node without a
+        # ``code://`` path is its own singleton group and is never dropped here.
+        represented = set(ordered_keys)
+        tail = [
+            node_id
+            for node_id in unranked
+            if node_id not in emitted_set
+            and (KnowledgeService._code_location(nodes.get(node_id, {}))[0] or f"\x00{node_id}")
+            not in represented
+        ]
+        return emitted + tail
+
+    @staticmethod
     def _ordered_candidates(
         snapshot: _Snapshot,
         root_node_id: str,
@@ -1021,7 +1243,9 @@ class KnowledgeService:
         """Relevance-ordered candidate ids: the traversal window plus the routed root's lexical hits.
 
         Relevance order comes from the index itself, so the field-rank
-        tie-break survives; unknown ids sort last by node id.
+        tie-break survives. Candidates the index did not rank are ordered by
+        the import evidence the store holds (see :meth:`_candidate_sort_key`),
+        never by the digest inside ``node_id``.
 
         B1 (SUB-175): spec 8 bounds traversal by *relevance*, so a positive
         lexical hit attributed to the routed root must never be windowed out
@@ -1030,11 +1254,17 @@ class KnowledgeService:
         and the query returned only generic branch nodes). Seeding is bounded
         by ``max_nodes``; small graphs are unaffected because their hits
         already sit inside the window.
+
+        The admitted ranked nodes are then collapsed per file and ordered by
+        their summed score (:meth:`_aggregate_candidates`), which is the only
+        change this function makes to ranking — the candidate set is exactly
+        the one the window and the seed budget produced.
         """
         terms = query_terms(request.purpose)
         for tag in request.context_tags:
             terms.extend(query_terms(tag))
-        rank_order = {hit.node_id: position for position, hit in enumerate(snapshot.index.rank(terms))}
+        ranked_hits = snapshot.index.rank(terms)
+        rank_order = {hit.node_id: position for position, hit in enumerate(ranked_hits)}
         seeded = 0
         for node_id in rank_order:
             if seeded >= request.max_nodes:
@@ -1045,10 +1275,27 @@ class KnowledgeService:
                 continue
             candidate_ids.add(node_id)
             seeded += 1
-        return sorted(
-            candidate_ids,
-            key=lambda node_id: (rank_order.get(node_id, len(rank_order)), node_id),
+        names, modules = KnowledgeService._import_evidence(request)
+        unranked = [node_id for node_id in candidate_ids if node_id not in rank_order]
+        unranked.sort(
+            key=lambda node_id: KnowledgeService._candidate_sort_key(
+                snapshot.nodes.get(node_id, {}), names, modules
+            )
         )
+        ordered = KnowledgeService._aggregate_candidates(
+            ranked_hits, candidate_ids, snapshot.nodes, unranked
+        )
+        # Name anchor (lever H, docs/institutional/lever-h-results.md): when the
+        # query names a symbol that identifies exactly one file, that file's
+        # node leads. Ordering only -- candidate set and index are untouched.
+        eligible = {
+            label
+            for label in name_anchor.query_identifiers(request.purpose)
+            if name_anchor.is_specific(label) and snapshot.label_file_counts.get(label) == 1
+        }
+        if eligible:
+            ordered = name_anchor.promote(ordered, snapshot.nodes, eligible)
+        return ordered
 
     def query(self, request: QueryRequest, *, actor: str | None = None) -> QueryResponse:
         started = time.monotonic()
@@ -1177,41 +1424,149 @@ class KnowledgeService:
 
         ranked_results = [self._result_node(snapshot.nodes[node_id]) for node_id in ordered_ids]
 
-        results = ranked_results
-        truncated = False
-        while True:
-            block = self._recommendations(results, required_watermark=required_watermark, at=invocation.started_at)
-            confidence = self._aggregate_confidence(results)
-            response = self._finalize_query(
-                {
-                    **meta,
-                    "truncated": truncated,
-                    "routing": outcome.status,
-                    "candidates": (),
-                    "confidence": confidence,
-                    "node_versions": node_versions,
-                    "provenance": provenance,
-                    "results": tuple(results),
-                    "recommendations": block,
-                    "access_only": False,
-                    "knowledge_payload_tokens": self._knowledge_payload_tokens(
-                        results,
-                        confidence=confidence,
-                        node_versions=node_versions,
-                        provenance=provenance,
-                        recommendations=block,
-                    ),
-                }
+        return self._fit_results_to_budget(
+            ranked_results,
+            base={**meta, "routing": outcome.status},
+            node_versions=node_versions,
+            provenance=provenance,
+            required_watermark=required_watermark,
+            at=invocation.started_at,
+            token_budget=request.token_budget,
+        )
+
+    def _build_query_response(
+        self,
+        ranked: Sequence[ResultNode],
+        count: int,
+        *,
+        base: dict[str, Any],
+        node_versions: dict[str, int],
+        provenance: tuple[str, ...],
+        required_watermark: int,
+        at: datetime,
+        truncated: bool,
+    ) -> QueryResponse:
+        """The response for the first ``count`` results, budget-fitted once."""
+        results = list(ranked[:count])
+        block = self._recommendations(results, required_watermark=required_watermark, at=at)
+        confidence = self._aggregate_confidence(results)
+        return self._finalize_query(
+            {
+                **base,
+                "truncated": truncated,
+                "candidates": (),
+                "confidence": confidence,
+                "node_versions": node_versions,
+                "provenance": provenance,
+                "results": tuple(results),
+                "recommendations": block,
+                "access_only": False,
+                "knowledge_payload_tokens": self._knowledge_payload_tokens(
+                    results,
+                    confidence=confidence,
+                    node_versions=node_versions,
+                    provenance=provenance,
+                    recommendations=block,
+                ),
+            }
+        )
+
+    def _fit_results_to_budget(
+        self,
+        ranked: Sequence[ResultNode],
+        *,
+        base: dict[str, Any],
+        node_versions: dict[str, int],
+        provenance: tuple[str, ...],
+        required_watermark: int,
+        at: datetime,
+        token_budget: int,
+    ) -> QueryResponse:
+        """The longest prefix of ``ranked`` whose response fits ``token_budget``.
+
+        The shipped loop dropped one result per iteration and re-serialised the
+        whole canonical payload each time — 330 → 90 results is ~240 full
+        re-serialisations (measured 2,478 ms against 82 ms untrimmed on
+        ``sphinx-doc/sphinx``, ``docs/institutional/candidate-generation-cycle2.md``
+        §4.5). Two changes remove that cost without changing the answer:
+
+        1. **No trimming when nothing needs trimming.** The untrimmed payload is
+           built once; if it fits, that build *is* the answer and the search
+           never runs.
+        2. **Logarithmic search, not linear.** ``estimated_tokens`` grows with
+           the result prefix, so the largest fitting prefix is found by binary
+           search (≈log2 n builds) instead of n.
+
+        A bounded upward verification follows the search, because the trim flag
+        and the recommendation block make the size function only *practically*
+        monotone (a truncated response can be one byte longer than the untruncated
+        one). It costs at most ``_TRIM_VERIFY_STEPS`` builds and never returns a
+        response that does not fit.
+
+        ``self.trim_builds`` records how many full payload builds the call
+        spent — the deterministic work counter the tests assert against, in
+        place of a wall clock.
+        """
+        total = len(ranked)
+        builds = 0
+
+        def build(count: int) -> QueryResponse:
+            nonlocal builds
+            builds += 1
+            return self._build_query_response(
+                ranked,
+                count,
+                base=base,
+                node_versions=node_versions,
+                provenance=provenance,
+                required_watermark=required_watermark,
+                at=at,
+                truncated=count < total,
             )
-            if response.estimated_tokens <= request.token_budget:
-                return response
-            if not results:
-                raise MetadataExceedsBudget(
-                    f"mandatory metadata alone needs {response.estimated_tokens} tokens "
-                    f"over the {request.token_budget}-token budget"
-                )
-            results = results[:-1]
-            truncated = True
+
+        untrimmed = build(total)
+        if untrimmed.estimated_tokens <= token_budget:
+            self.trim_builds = builds
+            return untrimmed
+        if total == 0:
+            self.trim_builds = builds
+            raise MetadataExceedsBudget(
+                f"mandatory metadata alone needs {untrimmed.estimated_tokens} tokens "
+                f"over the {token_budget}-token budget"
+            )
+
+        low, high = 0, total - 1
+        fitting: QueryResponse | None = None
+        empty: QueryResponse | None = None
+        while low <= high:
+            mid = (low + high) // 2
+            candidate = build(mid)
+            if candidate.estimated_tokens <= token_budget:
+                fitting = candidate
+                low = mid + 1
+            else:
+                if mid == 0:
+                    empty = candidate
+                high = mid - 1
+        if fitting is None:
+            self.trim_builds = builds
+            assert empty is not None  # binary search must have evaluated count 0
+            raise MetadataExceedsBudget(
+                f"mandatory metadata alone needs {empty.estimated_tokens} tokens "
+                f"over the {token_budget}-token budget"
+            )
+        # Guard the non-monotone edge: a longer prefix that still fits wins.
+        count = len(fitting.results)
+        for _ in range(_TRIM_VERIFY_STEPS):
+            if count >= total:
+                break
+            candidate = build(count + 1)
+            if candidate.estimated_tokens > token_budget:
+                break
+            fitting = candidate
+            count += 1
+        self.trim_builds = builds
+        return fitting
 
     # ------------------------------------------------------------------ get_node
 

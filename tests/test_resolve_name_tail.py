@@ -1,10 +1,11 @@
-"""Resolver tail tier via the materialized ``symbols.name_tail`` index (TASK2 WS-B R1, SUB-160).
+"""Resolver tail tier after v8 dropped the materialized ``name_tail`` index (TASK2 WS-B R1, SUB-160).
 
-The v6 index path (``name_tail = ?``) is used for separator-free tails and is
-provably equivalent to the legacy ``name = ? OR name LIKE '%.tail' OR name
-LIKE '%::tail'`` scan; tails containing '.' or '::' keep the legacy LIKE path
-byte-for-byte. Also covers the R2 ``files.path_rev`` suffix index for
-``_module_file``.
+The v6 fast path (``name_tail = ?``) is gone: v8 derives the tail at query time
+from ``name`` and the answer is provably identical to the legacy
+``name = ? OR name LIKE '%.tail' OR name LIKE '%::tail'`` scan, for any tail.
+Tails containing '.' or '::' take the same LIKE path as before. Also covers
+the ``files`` suffix probe for ``_module_file`` (v8 dropped ``files.path_rev``;
+the reversed path is computed at query time).
 """
 
 from __future__ import annotations
@@ -18,8 +19,18 @@ from _retrieval_v2_helpers import add_file, add_symbol
 from know_your_context.resolve.resolver import ReferenceResolver, _escape_like
 from know_your_context.store import EventStore, SymbolRow
 
-TAIL_SQL = "SELECT * FROM symbols WHERE name_tail = ? ORDER BY path, line, col, node_id"
-MODULE_SQL = "SELECT * FROM files WHERE lower(path_rev) GLOB ? ORDER BY path"
+# The v8 tail query (``EventStore.symbols_with_tail``): interned joins, tail
+# derived from ``name`` at query time, no materialized tail column.
+TAIL_SQL = (
+    "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col "
+    "FROM symbols s "
+    "JOIN nodes n ON s.node_pk = n.node_pk "
+    "JOIN kinds k ON s.kind_id = k.kind_id "
+    "JOIN paths p ON s.path_id = p.path_id "
+    "WHERE s.name LIKE '%.' || ? OR s.name LIKE '%::' || ? OR s.name = ? "
+    "ORDER BY p.path, s.line, s.col, n.node_id"
+)
+MODULE_SQL = "SELECT * FROM files WHERE path LIKE ? ESCAPE '\\' ORDER BY path"
 
 
 @pytest.fixture
@@ -37,8 +48,13 @@ def _legacy_tail_candidates(store: EventStore, tail: str) -> list[SymbolRow]:
     like = _escape_like(tail)
     with store.read() as conn:
         rows = conn.execute(
-            "SELECT * FROM symbols WHERE name LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\' "
-            "ORDER BY path, line, col, node_id",
+            "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col "
+            "FROM symbols s "
+            "JOIN nodes n ON s.node_pk = n.node_pk "
+            "JOIN kinds k ON s.kind_id = k.kind_id "
+            "JOIN paths p ON s.path_id = p.path_id "
+            "WHERE s.name LIKE ? ESCAPE '\\' OR s.name LIKE ? ESCAPE '\\' "
+            "ORDER BY p.path, s.line, s.col, n.node_id",
             (f"%.{like}", f"%::{like}"),
         ).fetchall()
     for row in rows:
@@ -81,15 +97,24 @@ class TestTailIndexPath:
         resolver = ReferenceResolver()
         assert resolver._tail_candidates(store, "zzz_missing") == []
 
-    def test_tail_query_uses_name_tail_index(self, store: EventStore) -> None:
+    def test_tail_query_is_one_symbols_scan(self, store: EventStore) -> None:
+        """The v8 tail query touches ``symbols`` once and joins by primary key.
+
+        v8 dropped ``idx_symbols_name_tail`` (the tail is computed from ``name``
+        at query time), so the access path is a single ``SCAN symbols`` plus
+        PK lookups into ``nodes``/``kinds``/``paths`` — never a per-candidate
+        probe or a cartesian join. The oracle test above pins the answers.
+        """
         add_symbol(store, "alpha", "function", "a.py", 1)
-        detail = _explain(store, TAIL_SQL, ("alpha",))
-        assert "SEARCH" in detail
-        assert "idx_symbols_name_tail" in detail
+        detail = _explain(store, TAIL_SQL, ("alpha", "alpha", "alpha"))
+        assert detail.count("SCAN") == 1
+        assert "SCAN s" in detail
+        assert detail.count("SEARCH") == 3  # nodes / kinds / paths, all by PK
+        assert "INTEGER PRIMARY KEY" in detail
 
     def test_exotic_tail_with_double_colon_uses_legacy_path(self, store: EventStore) -> None:
-        """A tail containing '::' cannot be a single name_tail segment; the
-        resolver must keep the legacy LIKE path for it (byte-identical)."""
+        """A separator-bearing tail is matched by the LIKE scan (v8 has no
+        materialized tail to split); the answer stays byte-identical."""
         nid = add_symbol(store, "x.a::b", "function", "a.py", 1)
         resolver = ReferenceResolver()
         candidates = resolver._tail_candidates(store, "a::b")
@@ -118,21 +143,27 @@ class TestModuleFileSuffixIndex:
         assert payload == 2
         assert resolver._module_file(store, "absent.py") == ("miss", None)
 
-    def test_suffix_query_uses_path_rev_index(self, store: EventStore) -> None:
+    def test_suffix_query_is_one_files_scan(self, store: EventStore) -> None:
+        """v8 computes the reversed path at query time (``path_rev`` is gone):
+        the suffix probe is a single indexed scan of ``files``, ordered by the
+        ``path`` primary key, with no temp b-tree.
+        """
         add_file(store, "pkg/mod.py")
-        detail = _explain(store, MODULE_SQL, ("dom/gkp/*",))
-        assert "SEARCH" in detail
-        assert "idx_files_path_rev" in detail
+        detail = _explain(store, MODULE_SQL, ("%/mod.py",))
+        assert detail.count("SCAN files") == 1
+        assert "TEMP B-TREE" not in detail
 
-    def test_upsert_file_populates_path_rev(self, store: EventStore) -> None:
+    def test_upsert_file_is_suffix_matchable(self, store: EventStore) -> None:
+        """Registered files stay reachable by suffix after ``path_rev`` was
+        dropped in v8 — the reversal moved to query time, not away."""
         add_file(store, "pkg/mod.py")
-        with store.read() as conn:
-            row = conn.execute("SELECT path_rev FROM files WHERE path = 'pkg/mod.py'").fetchone()
-        assert row is not None
-        assert str(row[0]) == "pkg/mod.py"[::-1]
+        resolver = ReferenceResolver()
+        status, payload = resolver._module_file(store, "mod.py")
+        assert status == "hit"
+        assert getattr(payload, "path", None) == "pkg/mod.py"
 
     def test_suffix_match_with_glob_metacharacters(self, store: EventStore) -> None:
-        """GLOB wildcards in a module name are literal (bracket-escaped)."""
+        """LIKE wildcards in a module name are literal (backslash-escaped)."""
         add_file(store, "pkg/we*rd.py")
         add_file(store, "pkg/weXrd.py")
         resolver = ReferenceResolver()

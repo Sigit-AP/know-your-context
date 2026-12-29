@@ -565,26 +565,41 @@ def test_real_repos_smoke_positive_values():
     assert values["l2.typed_errors"]["ours"] > 0
 
 
-def _src_snapshot() -> dict[str, str]:
-    import hashlib
+def test_input_snapshot_sees_every_measured_input(tmp_path: Path, monkeypatch):
+    """The determinism guard must hash exactly what the metrics read.
 
-    snap: dict[str, str] = {}
-    for base in ("src", "tests"):
-        root = REPO_ROOT / base
-        if not root.is_dir():
-            continue
-        for p in sorted(root.rglob("*.py")):
-            snap[str(p)] = hashlib.sha256(p.read_bytes()).hexdigest()
-    return snap
+    ``l1.doc_lines`` sums non-blank lines over ``docs/**/*.md``; a sibling
+    agent writing a doc mid-measurement therefore moves the number, and the
+    guard is the only thing that can notice. It must also stay quiet for
+    files no metric reads, or the guard turns into a skip.
+    """
+    ours = make_ours(tmp_path / "ours")
+    monkeypatch.setenv("KYS_VERDICT_ROOT_OURS", str(ours))
+    monkeypatch.setenv("KYS_VERDICT_ROOT_CODEGRAPH", str(tmp_path / "absent-cg"))
+    monkeypatch.setenv("KYS_VERDICT_ROOT_GRAPHIFY", str(tmp_path / "absent-gf"))
+
+    before = vm.input_snapshot()
+    assert str(ours / "docs" / "contracts" / "c.md") in before
+    assert vm.input_snapshot() == before  # stable when nothing moves
+
+    _write(ours, "docs/contracts/new.md", "# new contract\n")
+    after_doc = vm.input_snapshot()
+    assert after_doc != before, "a docs/*.md write moves l1.doc_lines; the guard must see it"
+
+    _write(ours, "scratch/notes.txt", "no metric reads this\n")
+    assert vm.input_snapshot() == after_doc, "an unmeasured file must not move the guard"
+
+    _write(ours, "src/know_your_context/core.py", "x = 1\n")
+    assert vm.input_snapshot() != after_doc, "a src/*.py write moves source_loc; the guard must see it"
 
 
 @pytest.mark.skipif(not all(p.is_dir() for p in REAL_ROOTS), reason="reference repos absent")
 def test_real_measure_deterministic():
-    snap_a = _src_snapshot()
+    snap_a = vm.input_snapshot()
     a = vm.measure_all()
-    snap_b = _src_snapshot()
+    snap_b = vm.input_snapshot()
     b = vm.measure_all()
-    snap_c = _src_snapshot()
+    snap_c = vm.input_snapshot()
     if snap_a != snap_b or snap_b != snap_c:
-        pytest.skip("sibling agent modified src/ mid-measurement")
+        pytest.skip("sibling agent modified a measured input mid-measurement")
     assert a == b

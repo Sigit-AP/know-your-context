@@ -28,6 +28,7 @@ from pathlib import Path
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from _graph_views import edge_rows, symbol_rows, unresolved_ref_rows
 from know_your_context.resolve import ReferenceResolver
 from know_your_context.store import EventStore
 
@@ -118,16 +119,17 @@ def build_store(db_path: Path, scenario: Scenario) -> EventStore:
 
 def ref_multiset(store: EventStore) -> list[tuple[object, ...]]:
     with store.read() as conn:
-        rows = conn.execute(
-            "SELECT source_node_id, target_name, name_tail, kind, status, attempts FROM unresolved_refs"
-        ).fetchall()
-    return sorted(tuple(row) for row in rows)
+        rows = unresolved_ref_rows(conn)
+    return sorted(
+        (row["source_node_id"], row["target_name"], row["name_tail"], row["kind"], row["status"], row["attempts"])
+        for row in rows
+    )
 
 
 def edge_multiset(store: EventStore) -> list[tuple[object, ...]]:
     with store.read() as conn:
-        rows = conn.execute("SELECT source, target, kind FROM graph_edges").fetchall()
-    return sorted(tuple(row) for row in rows)
+        rows = edge_rows(conn)
+    return sorted((row["source"], row["target"], row["kind"]) for row in rows)
 
 
 def full_dump(store: EventStore) -> tuple[list[tuple[object, ...]], list[tuple[object, ...]]]:
@@ -139,7 +141,7 @@ def full_dump(store: EventStore) -> tuple[list[tuple[object, ...]], list[tuple[o
 
 def known_node_ids(store: EventStore) -> set[str]:
     with store.read() as conn:
-        symbol_ids = {str(row["node_id"]) for row in conn.execute("SELECT node_id FROM symbols")}
+        symbol_ids = {str(row["node_id"]) for row in symbol_rows(conn)}
         file_ids = {f"file:{row['path']}" for row in conn.execute("SELECT path FROM files")}
     return symbol_ids | file_ids
 
@@ -197,7 +199,7 @@ class TestReferentialInvariant:
             report = ReferenceResolver().resolve_pending(store)
             known = known_node_ids(store)
             with store.read() as conn:
-                edges = [tuple(row) for row in conn.execute("SELECT source, target, kind FROM graph_edges")]
+                edges = [(row["source"], row["target"], row["kind"]) for row in edge_rows(conn)]
             # every emitted edge connects two known nodes
             for source, target, _kind in edges:
                 assert source in known

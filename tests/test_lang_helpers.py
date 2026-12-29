@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from _graph_views import edge_rows
 from know_your_context.resolve import ReferenceResolver, ResolverConfig
 from know_your_context.resolve.lang_helpers import (
     HELPERS,
@@ -55,7 +56,7 @@ def add_file(store, path: str, language: str) -> None:
 
 def add_ref(store, source: str, target: str, kind: str = "imports") -> int:
     return store.insert_unresolved_ref(
-        source_node_id=source, target_name=target, kind=kind, name_tail=None, first_seen=SEEN
+        source_node_id=source, target_name=target, kind=kind, first_seen=SEEN
     )
 
 
@@ -66,10 +67,7 @@ def base_source(store, path: str, language: str) -> None:
 
 def resolved_targets(store) -> list[str]:
     with store.read() as conn:
-        return [
-            row[0]
-            for row in conn.execute("SELECT target FROM graph_edges WHERE kind = 'imports' ORDER BY target").fetchall()
-        ]
+        return [row["target"] for row in edge_rows(conn, where="k.kind = 'imports'", order_by="target")]
 
 
 # ------------------------------------------------------------- registry data

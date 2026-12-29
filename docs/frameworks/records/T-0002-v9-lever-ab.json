@@ -1,0 +1,71 @@
+{
+  "task_id": "T-0002-v9-lever-ab",
+  "kind": "build",
+  "objective": "Cut L1 artifact bytes by interning first_seen and dropping the redundant name_tail without changing unresolved_ref read behaviour.",
+  "scope": [
+    "src/know_your_context/store.py",
+    "src/know_your_context/ops/schema_migrations.py",
+    "src/know_your_context/ingest/pipeline.py",
+    "src/know_your_context/resolve",
+    "src/know_your_context/serve/webview.py",
+    "src/know_your_context/ops/debt.py",
+    "migrations/versions/0009_up.sql",
+    "migrations/versions/0009_down.sql",
+    "tests/test_store_v9.py",
+    "tests/_graph_views.py",
+    "tests/_retrieval_v2_helpers.py"
+  ],
+  "files_touched": [
+    "src/know_your_context/store.py",
+    "src/know_your_context/ops/schema_migrations.py",
+    "src/know_your_context/ingest/pipeline.py",
+    "src/know_your_context/resolve/synthesis.py",
+    "src/know_your_context/resolve/name_matcher.py",
+    "src/know_your_context/resolve/resolver.py",
+    "src/know_your_context/serve/webview.py",
+    "src/know_your_context/ops/debt.py",
+    "migrations/versions/0009_up.sql",
+    "migrations/versions/0009_down.sql",
+    "tests/test_store_v9.py",
+    "tests/_graph_views.py",
+    "tests/_retrieval_v2_helpers.py"
+  ],
+  "dod": [
+    {
+      "id": "D1",
+      "check": "artifact bytes measured the way the benchmark measures",
+      "command": "python -m know_your_context --store <dir>/kyc.sqlite3 ingest-directory input --max-files 1024; stat -c%s <dir>/kyc.sqlite3",
+      "evidence": "child builds 765,952-774,144 B; independent parent build 778,240 B vs v8 819,200 B",
+      "status": "pass"
+    },
+    {
+      "id": "D2",
+      "check": "target artifact <= 737,280 B reached",
+      "command": "stat -c%s <dir>/kyc.sqlite3",
+      "evidence": "not reached: 778,240 B is 4,877 B behind graphify 773,363 B (0.63%)",
+      "status": "blocked"
+    },
+    {
+      "id": "D3",
+      "check": "unresolved_ref rows byte-identical to v8",
+      "command": ".venv/bin/pytest -q tests/test_store_v9.py",
+      "evidence": "21 passed, exit 0; 1,121/1,121 rows identical across every field",
+      "status": "pass"
+    },
+    {
+      "id": "D4",
+      "check": "forward migration and rollback",
+      "command": ".venv/bin/pytest -q tests/test_schema_migrations.py tests/test_ops_migrate.py",
+      "evidence": "forward v8->v9, rollback v9->v8 in 0.05 s, round-trip identical, exit 0",
+      "status": "pass"
+    },
+    {
+      "id": "D5",
+      "check": "read-path suites green",
+      "command": ".venv/bin/pytest -q tests/test_resolve_*.py tests/test_name_matcher.py tests/test_ops_debt.py",
+      "evidence": "390 + 291 + 175 + 169 + 193 + 355 passed",
+      "status": "pass"
+    }
+  ],
+  "ledger_entries": ["L-003", "L-004"]
+}

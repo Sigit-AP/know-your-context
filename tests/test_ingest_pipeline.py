@@ -384,7 +384,14 @@ class TestFullIngest:
         with pytest.raises(ValueError):
             IngestionBudget(max_files=65537)
         with pytest.raises(ValueError):
-            IngestionBudget(max_nodes=0)
+            IngestionBudget(max_nodes=-1)
+        with pytest.raises(ValueError):
+            IngestionBudget(max_edges=-1)
+        # 0 is the documented "derive from the walk" sentinel for nodes/edges,
+        # exactly like max_refs: the fixed constant was the defect the derived
+        # allowance replaces (see tests/test_ingest_nodes_budget.py).
+        assert IngestionBudget(max_nodes=0).max_nodes == 0
+        assert IngestionBudget(max_edges=0).max_edges == 0
         with pytest.raises(ValueError):
             IngestionBudget(max_file_bytes=0)
 

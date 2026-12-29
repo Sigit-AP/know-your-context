@@ -49,7 +49,7 @@ from typing import Literal
 from know_your_context.domain import canonical_json
 from know_your_context.graph_model import is_file_node_id
 from know_your_context.resolve.resolver import REF_KIND_TO_EDGE_KIND
-from know_your_context.store import EventStore, SymbolRow, UnresolvedRefRow
+from know_your_context.store import UNRESOLVED_REF_SELECT, EventStore, SymbolRow, UnresolvedRefRow
 
 __all__ = [
     "NAME_MATCHER_VERSION",
@@ -287,6 +287,24 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+#: Schema v8 interns path/node/kind, so every symbol read joins the three
+#: interning tables; this is the projection :func:`_symbol_row` expects
+#: (same shape as ``synthesis._SYMBOL_COLUMNS``).
+_SYMBOL_SELECT = "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col"
+
+_SYMBOL_FROM = (
+    "FROM symbols s "
+    "JOIN nodes n ON s.node_pk = n.node_pk "
+    "JOIN kinds k ON s.kind_id = k.kind_id "
+    "JOIN paths p ON s.path_id = p.path_id"
+)
+
+#: Same for ``unresolved_refs`` — v9 interns the provenance marker and derives
+#: the retry tail, so the projection is the store's own constant
+#: (``synthesis._REF_COLUMNS`` is the same string).
+_REF_COLUMNS = UNRESOLVED_REF_SELECT
+
+
 def _symbol_row(row: sqlite3.Row) -> SymbolRow:
     return SymbolRow(
         node_id=str(row["node_id"]),
@@ -514,7 +532,10 @@ class NameMatchResolver:
         return decisions
 
     def _retryable_refs(self, store: EventStore, limit: int | None) -> list[UnresolvedRefRow]:
-        sql = "SELECT * FROM unresolved_refs WHERE status = 'failed' AND failure_reason = ? ORDER BY first_seen, ref_id"
+        sql = (
+            f"{_REF_COLUMNS} WHERE r.status = 'failed' AND r.failure_reason = ? "  # nosec B608 -- module-owned projection constant, values bound
+            "ORDER BY fs.seen, r.ref_id"
+        )
         parameters: tuple[object, ...] = (_RETRYABLE_REASON,)
         if limit is not None:
             sql += " LIMIT ?"
@@ -537,7 +558,7 @@ class NameMatchResolver:
             for chunk in _chunked_unique(node_ids):
                 placeholders = ", ".join("?" for _ in chunk)
                 rows = conn.execute(
-                    f"SELECT node_id, path FROM symbols WHERE node_id IN ({placeholders})",  # nosec B608 -- placeholders are generated '?' marks, values bound
+                    f"{_SYMBOL_SELECT} {_SYMBOL_FROM} WHERE n.node_id IN ({placeholders})",  # nosec B608 -- placeholders are generated '?' marks, values bound
                     chunk,
                 ).fetchall()
                 for row in rows:
@@ -611,18 +632,19 @@ class NameMatchResolver:
             for chunk in _chunked_unique(sorted(lookups)):
                 placeholders = ", ".join("?" for _ in chunk)
                 rows = conn.execute(
-                    "SELECT s.*, lower(s.name) AS folded FROM symbols s JOIN files f ON f.path = s.path "
+                    f"{_SYMBOL_SELECT}, lower(s.name) AS folded {_SYMBOL_FROM} "
+                    "JOIN files f ON f.path = p.path "
                     f"WHERE lower(s.name) IN ({placeholders}) AND f.language IN ({language_placeholders}) "  # nosec B608 -- placeholders are generated '?' marks, values bound
-                    "ORDER BY s.path, s.line, s.col, s.node_id",
+                    "ORDER BY p.path, s.line, s.col, n.node_id",
                     (*chunk, *languages),
                 ).fetchall()
                 for row in rows:
                     exact.setdefault(str(row["folded"]), []).append(_symbol_row(row))
             for segment in sorted(segments):
                 rows = conn.execute(
-                    "SELECT s.* FROM symbols s JOIN files f ON f.path = s.path "
+                    f"{_SYMBOL_SELECT} {_SYMBOL_FROM} JOIN files f ON f.path = p.path "
                     f"WHERE lower(s.name) LIKE ? ESCAPE '\\' AND f.language IN ({language_placeholders}) "  # nosec B608 -- placeholders are generated '?' marks, values bound
-                    "ORDER BY s.path, s.line, s.col, s.node_id LIMIT ?",
+                    "ORDER BY p.path, s.line, s.col, n.node_id LIMIT ?",
                     (f"%{_escape_like(segment.lower())}%", *languages, self._config.candidate_cap + 1),
                 ).fetchall()
                 segment_pools[segment] = [_symbol_row(row) for row in rows]

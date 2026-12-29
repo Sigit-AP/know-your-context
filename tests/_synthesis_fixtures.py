@@ -20,6 +20,7 @@ import json
 import shutil
 from pathlib import Path
 
+from _graph_views import edge_rows, symbol_rows
 from know_your_context.ingest.pipeline import IngestionPipeline
 from know_your_context.resolve.resolver import resolve_pending
 from know_your_context.resolve.synthesis import run_synthesis
@@ -100,9 +101,7 @@ def run_scenario(store: EventStore, directory: Path, tmp_path: Path) -> list[tup
         resolve_pending(store)
     run_synthesis(store)
     with store.read() as conn:
-        rows = conn.execute(
-            "SELECT source, target, kind, provenance FROM graph_edges ORDER BY source, target, kind"
-        ).fetchall()
+        rows = edge_rows(conn, order_by="source, target, kind")
     return [(str(r["source"]), str(r["target"]), str(r["kind"]), str(r["provenance"])) for r in rows]
 
 
@@ -113,10 +112,12 @@ def _resolve_endpoint(store: EventStore, endpoint: object) -> str:
     assert isinstance(endpoint, dict), f"endpoint must be a node id or symbol query, got {endpoint!r}"
     query = endpoint["symbol"]
     with store.read() as conn:
-        rows = conn.execute(
-            "SELECT node_id FROM symbols WHERE path = ? AND kind = ? AND name = ?",
-            (query["path"], query["kind"], query["name"]),
-        ).fetchall()
+        rows = symbol_rows(
+            conn,
+            where="p.path = ? AND k.kind = ? AND s.name = ?",
+            params=(query["path"], query["kind"], query["name"]),
+            order_by="node_id",
+        )
     assert len(rows) == 1, f"expected exactly one symbol for {query}, got {len(rows)}"
     return str(rows[0]["node_id"])
 

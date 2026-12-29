@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from _graph_views import edge_rows
 from know_your_context.hardware.profile import reset_plan_cache
 from know_your_context.ingest.pipeline import IngestionPipeline
 from know_your_context.resolve.synthesis import _synthesis_hardware, run_synthesis
@@ -35,12 +36,7 @@ def _seed(root: Path) -> None:
 
 def _edge_dump(store: EventStore) -> list[tuple]:
     with store.read() as conn:
-        return [
-            tuple(row)
-            for row in conn.execute(
-                "SELECT source, target, kind, line, col, metadata, provenance FROM graph_edges ORDER BY 1, 2, 3, 4, 5"
-            )
-        ]
+        return [tuple(row) for row in edge_rows(conn, order_by="source, target, kind, line, col")]
 
 
 class TestSynthesisHardwareParams:

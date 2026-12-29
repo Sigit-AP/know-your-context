@@ -36,6 +36,7 @@ from pathlib import Path
 
 import pytest
 
+from _graph_views import edge_rows
 from know_your_context.resolve import BatchReport, ReferenceResolver
 from know_your_context.store import EventStore
 
@@ -71,7 +72,7 @@ def add_symbol(store: EventStore, node_id: str, name: str, path: str, *, kind: s
 
 def add_ref(store: EventStore, target: str, kind: str = "calls", *, source: str = BASE) -> int:
     return store.insert_unresolved_ref(
-        source_node_id=source, target_name=target, kind=kind, name_tail=None, first_seen=SEEN
+        source_node_id=source, target_name=target, kind=kind, first_seen=SEEN
     )
 
 
@@ -87,10 +88,7 @@ def outcome_of(report: BatchReport, ref_id: int):
 
 def edges_of(store: EventStore) -> list[tuple[object, ...]]:
     with store.read() as conn:
-        return [
-            tuple(row)
-            for row in conn.execute("SELECT source, target, kind, metadata FROM graph_edges ORDER BY edge_id")
-        ]
+        return [(row["source"], row["target"], row["kind"], row["metadata"]) for row in edge_rows(conn)]
 
 
 def seed_parse_args(store: EventStore, count: int, source_path: str, *, language: str = "python") -> list[str]:

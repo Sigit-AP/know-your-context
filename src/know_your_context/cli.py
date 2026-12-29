@@ -933,7 +933,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ingest_parser.add_argument("--max-nodes", type=int, default=65536, help="fail-closed total node cap")
     ingest_parser.add_argument("--max-edges", type=int, default=131072, help="fail-closed total edge cap")
-    ingest_parser.add_argument("--max-refs", type=int, default=65536, help="fail-closed total unresolved-ref cap")
+    ingest_parser.add_argument("--max-refs", type=int, default=0, help="fail-closed ref cap; 0 derives it")
     ingest_parser.add_argument(
         "--max-file-bytes", type=int, default=4 * 1024 * 1024, help="per-file size cap (default 4 MiB)"
     )

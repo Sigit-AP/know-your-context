@@ -57,6 +57,16 @@ _logger = logging.getLogger(__name__)
 LIMIT_MIN = 1
 LIMIT_MAX = 100
 
+# Schema v8: ``symbols`` stores interned ``node_pk``/``kind_id``/``path_id``,
+# so every symbol read joins the three lookup tables back to the public
+# columns. One prefix, four call sites — the join shape cannot drift.
+_SYMBOL_COLUMNS = "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col FROM symbols s "
+_SYMBOL_JOINS = (
+    "JOIN nodes n ON s.node_pk = n.node_pk "
+    "JOIN kinds k ON s.kind_id = k.kind_id "
+    "JOIN paths p ON s.path_id = p.path_id "
+)
+
 
 class LookupError(ValueError):
     """Invalid lookup configuration or argument (fail-closed)."""
@@ -304,12 +314,13 @@ class SymbolLookup:
         if fts_query:
             fetch = max(limit * self._config.fts_fetch_factor, self._config.fts_fetch_floor)
             sql = (
-                f"SELECT s.node_id, s.name, s.kind, s.path, s.line, s.col, "
+                f"SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col, "
                 f"bm25({FTS_TABLE}, {float(self._config.bm25_name)}, {float(self._config.bm25_kind)}, "  # nosec B608
                 f"{float(self._config.bm25_path)}) AS rank "  # nosec B608
                 # FTS5 quirk: MATCH must name the table, not an alias, and
                 # CROSS JOIN keeps the FTS table left-most (codegraph shape)
-                f"FROM {FTS_TABLE} CROSS JOIN symbols AS s ON s.rowid = {FTS_TABLE}.rowid "
+                f"FROM {FTS_TABLE} CROSS JOIN symbols AS s ON s.node_pk = {FTS_TABLE}.rowid "
+                f"{_SYMBOL_JOINS}"
                 f"WHERE {FTS_TABLE} MATCH ? ORDER BY rank LIMIT ?"
             )
             try:
@@ -318,9 +329,8 @@ class SymbolLookup:
             except sqlite3.OperationalError:
                 rows = []  # sanitised query should never fail; never crash a search
             for row in rows:
-                base = -float(row["rank"])  # bm25 is negative; smaller is better
                 score = (
-                    base
+                    -float(row["rank"])  # bm25 is negative; smaller is better
                     + kind_bonus(str(row["kind"]))
                     + name_match_bonus(str(row["name"]), parsed.terms)
                     + path_relevance(str(row["path"]), parsed.terms)
@@ -415,17 +425,21 @@ class SymbolLookup:
                 if ensure_trigram_index(store):
                     _logger.debug("trigram index (re)built before LIKE prefilter")
                 sql = (
-                    f"SELECT * FROM symbols WHERE rowid IN ("  # nosec B608 -- constant fragments; terms are bound params
+                    f"{_SYMBOL_COLUMNS}"  # nosec B608 -- constant fragments; values bound
+                    f"{_SYMBOL_JOINS}"
+                    f"WHERE s.node_pk IN ("
                     f"SELECT rowid FROM {TRIGRAM_TABLE} WHERE {TRIGRAM_TABLE} MATCH ?"
-                    f") AND ({where}) ORDER BY path, line, col, node_id LIMIT ?"
+                    f") AND ({where}) ORDER BY p.path, s.line, s.col, n.node_id LIMIT ?"
                 )
                 with store.read() as conn:
                     return list(conn.execute(sql, (match, *params, cap)).fetchall())
             except (sqlite3.Error, TrigramUnavailableError) as exc:
                 _logger.warning("trigram prefilter unavailable (%s); falling back to LIKE scan", exc)
         sql = (
-            f"SELECT * FROM symbols WHERE {where} "  # nosec B608 -- constant fragments; terms are bound params
-            f"ORDER BY path, line, col, node_id LIMIT ?"
+            f"{_SYMBOL_COLUMNS}"  # nosec B608 -- constant fragments; values bound
+            f"{_SYMBOL_JOINS}"
+            f"WHERE {where} "
+            f"ORDER BY p.path, s.line, s.col, n.node_id LIMIT ?"
         )
         with store.read() as conn:
             return list(conn.execute(sql, (*params, cap)).fetchall())
@@ -458,7 +472,11 @@ class SymbolLookup:
 
     @staticmethod
     def _all_symbols(store: EventStore, limit: int | None = None) -> list[SymbolRow]:
-        sql = "SELECT * FROM symbols ORDER BY path, line, col, node_id"
+        sql = (
+            f"{_SYMBOL_COLUMNS}"
+            f"{_SYMBOL_JOINS}"
+            "ORDER BY p.path, s.line, s.col, n.node_id"
+        )
         params: tuple[int, ...] = ()
         if limit is not None:
             sql += " LIMIT ?"

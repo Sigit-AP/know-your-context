@@ -66,7 +66,7 @@ def _source(store: EventStore) -> None:
 
 def _ref(store: EventStore, target: str) -> int:
     return store.insert_unresolved_ref(
-        source_node_id=SOURCE, target_name=target, kind="calls", name_tail=None, first_seen=SEEN
+        source_node_id=SOURCE, target_name=target, kind="calls", first_seen=SEEN
     )
 
 

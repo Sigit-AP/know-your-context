@@ -1,0 +1,43 @@
+{
+  "manifest_version": 1,
+  "comment": "Expected gate verdict for every file in docs/frameworks/records/. `python tools/framework_gate.py --sweep` exits 0 only when each actual exit code (and, where declared, its violation-rule set) equals the value below and no file is unlisted or missing. Two failures are BY DESIGN and must stay failures: decision-next-step.json is the vote input, not a task record, and T-0003 is a deliberate negative fixture. If either starts passing, the gate has lost its teeth and the sweep must fail.",
+  "exit_codes": {
+    "ok": 0,
+    "violation": 1,
+    "malformed": 2
+  },
+  "records": {
+    "T-0002-v9-lever-ab.json": {
+      "expected_exit": 0,
+      "role": "task_record",
+      "reason": "Completed task record; every mechanical precondition holds."
+    },
+    "T-0003-negative-case.json": {
+      "expected_exit": 1,
+      "role": "negative_fixture",
+      "expected_rules": [
+        "dod_pass_without_evidence"
+      ],
+      "reason": "Deliberate negative fixture: dod[0] is marked pass with no evidence (LEDGER L-005). Must keep failing; a pass here means the evidence rule is dead."
+    },
+    "T-0004-v9-determinism-and-vacuum.json": {
+      "expected_exit": 0,
+      "role": "task_record",
+      "reason": "Completed task record; every mechanical precondition holds."
+    },
+    "decision-next-step.json": {
+      "expected_exit": 1,
+      "role": "vote_input",
+      "expected_rules": [
+        "missing_field"
+      ],
+      "reason": "Input to tools/professional_vote.py, not a task record: it has no task_id, kind, objective, scope, dod or files_touched, so the gate reports six missing fields. Fails by construction, by design."
+    }
+  },
+  "non_records": {
+    "decision-next-step.expected.json": "Pinned vote expectation for decision-next-step.json; a regression fixture, not a task record and deliberately not gated.",
+    "decision-candidate-aggregation.json": "LEVEL-LOOP-V4 §5 decision block for lever H (candidate aggregation). A decision record, not a task record: it carries none of task_id/kind/objective/scope/dod/files_touched. Read by docs/institutional/candidate-aggregation-implementation.md.",
+    "decision-l1-primary-metric.json": "LEVEL-LOOP-V4 §5 decision block: make SWE-bench-Lite file-localization the primary L1 metric, keeping RepoBench as a recorded KALAH secondary. A decision record, not a task record: it carries none of task_id/kind/objective/scope/dod/files_touched. Read by docs/institutional/l1-blocker-research.md.",
+    "expected.json": "This manifest."
+  }
+}

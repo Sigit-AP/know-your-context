@@ -476,18 +476,27 @@ class ReadModelValidator:
                     collapsed.append(CollapsedLink(source=source, target=target, relations=tuple(sorted(relations))))
 
             # Load through the pinned loader: direction and confidence backfill
-            # must survive the round trip (matrix row 34).
-            try:
-                loaded = self._adapter.load_graph(graph_path)
-            except Exception as error:  # noqa: BLE001 - any loader failure fails closed
-                errors.append(f"the pinned Graphify loader rejects graph.json: {error}")
-            else:
-                if not loaded.is_directed():
-                    errors.append("the pinned loader did not restore a directed graph")
-                if loaded.number_of_nodes() != len(nodes):
-                    errors.append("the pinned loader lost nodes on the round trip")
-                if loaded.number_of_edges() > len(links):
-                    errors.append("the pinned loader produced more edges than graph.json declares")
+            # must survive the round trip (matrix row 34). W-C: the round trip
+            # is skipped for a generation with zero nodes and zero links — the
+            # canonical empty graph always loads as a directed 0-node/0-edge
+            # graph, so every check below is vacuous, and importing the pinned
+            # loader (``graphify.affected`` → networkx, ~13 MB RSS) is exactly
+            # the first-query transient the warm steady state must not pay
+            # (the mirror of the SUB-215 build-side empty fast path). A
+            # tampered empty graph.json still fails closed: the artifact hash
+            # check above binds graph.json's exact bytes into the verdict.
+            if nodes or links:
+                try:
+                    loaded = self._adapter.load_graph(graph_path)
+                except Exception as error:  # noqa: BLE001 - any loader failure fails closed
+                    errors.append(f"the pinned Graphify loader rejects graph.json: {error}")
+                else:
+                    if not loaded.is_directed():
+                        errors.append("the pinned loader did not restore a directed graph")
+                    if loaded.number_of_nodes() != len(nodes):
+                        errors.append("the pinned loader lost nodes on the round trip")
+                    if loaded.number_of_edges() > len(links):
+                        errors.append("the pinned loader produced more edges than graph.json declares")
 
         # ----------------------------------------- export artifacts (F-B8)
         # A generation carrying an ``export_artifacts`` manifest key binds

@@ -392,7 +392,7 @@ class TestHelperTierWiring:
         )
         store.upsert_symbol(node_id=self.BASE, name="main", kind="function", path="src/main.rs", line=1)
         store.insert_unresolved_ref(
-            source_node_id=self.BASE, target_name="crate::foo::bar", kind="imports", name_tail=None, first_seen=SEEN
+            source_node_id=self.BASE, target_name="crate::foo::bar", kind="imports", first_seen=SEEN
         )
 
     def test_helper_tier_resolves_by_default(self, store, monkeypatch: pytest.MonkeyPatch) -> None:

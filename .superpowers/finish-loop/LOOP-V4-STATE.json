@@ -1,0 +1,264 @@
+{
+ "plan": "docs/plans/LEVEL-LOOP-V4.md",
+ "updated": "2026-12-28",
+ "note": "A level is CLOSED only when all ten conditions are true. L2 numbers already on disk are recorded as a protocol violation, not progress. | 2026-12-28: lever H applied to src/, L1 still OPEN (ahead_of_both_opponents, statistically_significant, effect_size_adequate, no_open_minus).",
+ "levels": {
+  "L1": {
+   "state": "OPEN",
+   "blocker_class": "A",
+   "primary_metric": "SWE-bench-Lite file localization MRR@10 (N=36 pre-registered, seed 20261129, paired n=35)",
+   "primary_metric_verdict": {
+    "verdict": "KALAH to graphify (significant), INDETERMINATE vs codegraph",
+    "mrr@10": {
+     "kyc": 0.2004,
+     "graphify": 0.3765,
+     "codegraph": 0.3158
+    },
+    "recall@1": {
+     "kyc": 0.1429,
+     "graphify": 0.2571,
+     "codegraph": 0.2571
+    },
+    "recall@10": {
+     "kyc": 0.4286,
+     "graphify": 0.6857,
+     "codegraph": 0.4857
+    },
+    "vs_graphify": {
+     "cliff": -0.3143,
+     "p": 0.01045,
+     "holm": 0.0209,
+     "power": "ADEQUATE",
+     "outcome": "opponent wins"
+    },
+    "vs_codegraph": {
+     "cliff": -0.1078,
+     "holm": 0.0742,
+     "outcome": "INDETERMINATE \u2014 effect below MDE 0.2587"
+    },
+    "no_name_subset": {
+     "n": 29,
+     "kyc": 0.1861,
+     "graphify": 0.4135,
+     "codegraph": 0.3303,
+     "reading": "same ordering, so the loss is not a name-match artefact"
+    }
+   },
+   "repobench_secondary": {
+    "verdict": "KALAH (projected, not measured)",
+    "mrr@10": {
+     "kyc": 0.3535,
+     "graphify": 0.3532,
+     "codegraph": 0.3626
+    },
+    "note": "full-segment run would certify the loss; not run"
+   },
+   "available_levers_already_rejected": [
+    "body-text index: +0.0267 MRR, Cliff 0.039, p_holm 0.408, cost = artifact cell MENANG->KALAH (L-017)",
+    "trained reranker: +0.0294 out-of-fold, Cliff 0.0365, p 0.268 (L-018)",
+    "ordering fix + imports hypothesis: inert (\u22120.0007)"
+   ],
+   "next_action": "L1 still OPEN. Lever H is applied and confirmed; the remaining gap is statistical (ahead of both opponents + significance + effect size). Next: pre-register a larger paired sample on the untouched instances (204 remain) rather than a new lever \u2014 H's effect (|Cliff| <= 0.14) needs n far beyond the 300-instance segment.",
+   "corrected_diagnosis": {
+    "wrong": "gold never becomes a candidate / 128-node window too small / primary-root gate blocks it",
+    "right": "the adapter stores ranked[:k] so 'gold anywhere' == 'gold in top-10' by construction (gold present at rank 12 and 28); gate blocked 0 hits; window is 1-15 nodes bounded by max_edges=256",
+    "evidence": "docs/institutional/candidate-generation-cycle2.md; LEDGER L-022, L-023"
+   },
+   "conditions": {
+    "ahead_of_both_opponents": false,
+    "statistically_significant": false,
+    "effect_size_adequate": false,
+    "power_adequate": true,
+    "no_open_minus": false,
+    "engineering_not_regressed": true,
+    "institutional_suites_green": true,
+    "reproducible": true,
+    "independently_verified": true,
+    "no_threshold_lowered": true
+   },
+   "evidence": {
+    "mrr@10": {
+     "kyc": 0.3535,
+     "graphify": 0.3532,
+     "codegraph": 0.3626
+    },
+    "ndcg@10": {
+     "kyc": 0.4676,
+     "graphify": 0.4465,
+     "codegraph": 0.4623
+    },
+    "recall@10": {
+     "kyc": 0.8347,
+     "graphify": 0.7397,
+     "codegraph": 0.7769
+    },
+    "recall@1": {
+     "kyc": 0.1612,
+     "graphify": 0.1715,
+     "codegraph": 0.1694
+    },
+    "holm_p_mrr_vs_codegraph": 1.0,
+    "cliffs_delta_mrr_vs_codegraph": 0.0365,
+    "power_note": "ADEQUATE (n=484, MDE |d|>=0.13)"
+   },
+   "open_minus": [
+    "MRR@10 and MAP@10 rank KYC third (0.3535 vs 0.3626)",
+    "Recall@1 ranks KYC third (0.1612 vs 0.1715)",
+    "gold mean normalised position 0.521 \u2014 worse than random 0.5"
+   ],
+   "levers_measured_and_rejected": [
+    "body-text index: +0.0267 MRR, Cliff 0.039, p_holm 0.408, cost = artifact cell MENANG->KALAH (L-017)",
+    "trained reranker: +0.0294 out-of-fold, Cliff 0.0365, p 0.268 (L-018)",
+    "ordering fix + imports hypothesis: imports absent by corpus fact (95% pools have no import); ordering change inert (\u22120.0007)"
+   ],
+   "axis_status": "RepoBench retrieval axis CLOSED AS KALAH (projected, not measured): with 15,136 paired queries available, z\u22483.0 \u2192 p\u22480.0027 AGAINST KYC. Running the full segment would certify a loss, so it is recorded as a projection from the n=484 sample and not re-run for 26 hours. The body/docstring channel is priced out (L-017); the ordering and imports levers are inert (L-018).",
+   "primary_metric_change": {
+    "from": "RepoBench MRR@10 (name lookup: gold identifier verbatim in 484/484 queries)",
+    "to": "SWE-bench-Lite file localization (gold basename in issue text only 23.0%, path 16.0% \u2192 77.0% admit no path match, so call/import edges decide)",
+    "decision_record": "docs/frameworks/records/decision-l1-primary-metric.json",
+    "scores": {
+     "good": 86.0,
+     "bad": 28.0,
+     "net": 58.0
+    },
+    "repobench_disposition": "kept as recorded KALAH secondary; never discarded"
+   },
+   "critical_blockers": {
+    "K-1": {
+     "what": "gold never becomes a candidate",
+     "measure": "18/35 no gold in top-10",
+     "mechanism": "window 1-15 nodes bounded by max_edges=256; root gate inert; max_nodes inert",
+     "class": "A",
+     "next": "scratch/l1-candidates"
+    },
+    "K-2": {
+     "what": "found-but-low-ranked",
+     "measure": "MRR|found 0.4399 vs codegraph 0.6502 (18 shared)",
+     "mechanism": "codegraph has docstring+signature text evidence KYC lacks",
+     "class": "A",
+     "next": "scratch/l1-ranking"
+    }
+   },
+   "delegations_in_flight": [],
+   "cycle3_outcome": {
+    "K-1": "candidate recovery 2/2 with 0 B, but KILLED by token +39.1709% and 3/3 truncation (L-027)",
+    "K-2": "doc1 channel +16,384 B lowers MRR 0.308532->0.250000; path-token control +0.066468 MRR but regresses name-hint subset (L-028)"
+   },
+   "cycle4_outcome": {
+    "A": "token-bounded edge expansion: MRR 0.2137->0.1714, recall 0.4857->0.2571, 18 recall regressions -> KILLED",
+    "B": "path re-rank with rank-1 guard: no-op on 35/35 (rank1_pinned True) -> KILLED",
+    "C": "index source_file: MRR 0.2133->0.3281 but 4 recall losses (IDF dilution) -> KILLED",
+    "D": "query-time basename boost: helps only when the query names a file -> KILLED",
+    "E": "density / max per-file aggregation: too noisy -> KILLED",
+    "F": "promote every exact label match: +20.6%/+72.1% MRR, 1 recall loss in each sample -> KILLED by G1",
+    "G": "F + test-path prior: clean on 24 cells, 2 recall losses on 67 replay (baseline rank-10 boundary) -> KILLED",
+    "H": "G + label unique to one file: 24 fresh MRR 0.2309->0.3424, 91 replay 0.1895->0.3140, 0 recall losses -> APPLIED to src/",
+    "opponents_after_H": {
+     "n": 59,
+     "kyc_h": 0.3118,
+     "graphify": 0.3592,
+     "codegraph": 0.3134,
+     "vs_graphify": {
+      "cliff": -0.0937,
+      "p": 0.3904
+     },
+     "vs_codegraph": {
+      "cliff": 0.0652,
+      "p": 0.9929
+     }
+    }
+   }
+  },
+  "L2": {
+   "state": "NOT_STARTED",
+   "blocker_class": null,
+   "conditions": {
+    "ahead_of_both_opponents": false,
+    "statistically_significant": false,
+    "effect_size_adequate": false,
+    "power_adequate": false,
+    "no_open_minus": false,
+    "engineering_not_regressed": false,
+    "institutional_suites_green": false,
+    "reproducible": false,
+    "independently_verified": false,
+    "no_threshold_lowered": true
+   },
+   "protocol_violation": "engineering matrix (9/9 exit 0) was measured before L1 closed; kept as evidence only, does not count",
+   "known_facts_if_started": {
+    "admission": "REFUSED \u2014 ram_bytes below contract, short 193,654,784 B (184.7 MiB)",
+    "query_error_after_repair": 0,
+    "artifact_per_file": {
+     "kyc": 11488,
+     "graphify": 15617,
+     "codegraph": 81671
+    }
+   }
+  },
+  "L3": {
+   "state": "NOT_STARTED",
+   "blocker_class": "B",
+   "conditions": {
+    "ahead_of_both_opponents": false,
+    "statistically_significant": false,
+    "effect_size_adequate": false,
+    "power_adequate": false,
+    "no_open_minus": false,
+    "engineering_not_regressed": false,
+    "institutional_suites_green": false,
+    "reproducible": false,
+    "independently_verified": false,
+    "no_threshold_lowered": true
+   },
+   "known_blocker": "product artifact ceiling 256 MiB (ARTIFACT_MAX_BYTES_CEILING); L3 store measured 520.3 MiB; ingest failed after 21,578 s with 'nodes has 140819 entries; max is 131072'"
+  },
+  "L4": {
+   "state": "NOT_STARTED",
+   "blocker_class": "C",
+   "conditions": {
+    "ahead_of_both_opponents": false,
+    "statistically_significant": false,
+    "effect_size_adequate": false,
+    "power_adequate": false,
+    "no_open_minus": false,
+    "engineering_not_regressed": false,
+    "institutional_suites_green": false,
+    "reproducible": false,
+    "independently_verified": false,
+    "no_threshold_lowered": true
+   }
+  },
+  "L5": {
+   "state": "NOT_STARTED",
+   "blocker_class": "C",
+   "conditions": {
+    "ahead_of_both_opponents": false,
+    "statistically_significant": false,
+    "effect_size_adequate": false,
+    "power_adequate": false,
+    "no_open_minus": false,
+    "engineering_not_regressed": false,
+    "institutional_suites_green": false,
+    "reproducible": false,
+    "independently_verified": false,
+    "no_threshold_lowered": true
+   }
+  },
+  "L6": {
+   "state": "NOT_STARTED",
+   "blocker_class": "C",
+   "conditions": {
+    "ahead_of_both_opponents": false,
+    "statistically_significant": false,
+    "effect_size_adequate": false,
+    "power_adequate": false,
+    "no_open_minus": false,
+    "engineering_not_regressed": false,
+    "institutional_suites_green": false,
+    "reproducible": false,
+    "independently_verified": false,
+    "no_threshold_lowered": true
+   }
+  }
+ }
+}

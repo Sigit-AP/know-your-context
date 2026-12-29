@@ -205,10 +205,26 @@ def _journal(store: EventStore, invocation_id: str, operation: str, duration_ms:
 
 def _ref(store: EventStore, source: str, target: str, status: str, *, reason: str | None = None) -> None:
     with store.transaction() as conn:
+        source_pk = conn.execute("SELECT node_pk FROM nodes WHERE node_id = ?", (source,)).fetchone()
+        if source_pk is None:
+            conn.execute("INSERT INTO nodes (node_id) VALUES (?)", (source,))
+            source_pk = conn.execute("SELECT node_pk FROM nodes WHERE node_id = ?", (source,)).fetchone()
+        kind_id = conn.execute("SELECT kind_id FROM kinds WHERE kind = 'call'").fetchone()
+        if kind_id is None:
+            conn.execute("INSERT INTO kinds (kind) VALUES ('call')")
+            kind_id = conn.execute("SELECT kind_id FROM kinds WHERE kind = 'call'").fetchone()
+        seen = conn.execute(
+            "SELECT first_seen_id FROM first_seen WHERE seen = ?", ("2026-01-01T00:00:00+00:00",)
+        ).fetchone()
+        if seen is None:
+            conn.execute("INSERT INTO first_seen (seen) VALUES (?)", ("2026-01-01T00:00:00+00:00",))
+            seen = conn.execute(
+                "SELECT first_seen_id FROM first_seen WHERE seen = ?", ("2026-01-01T00:00:00+00:00",)
+            ).fetchone()
         conn.execute(
-            "INSERT INTO unresolved_refs (source_node_id, target_name, name_tail, kind, status, "
-            "first_seen, attempts, failure_reason) VALUES (?, ?, ?, 'call', ?, ?, 1, ?)",
-            (source, target, target.rsplit(".", 1)[-1], status, "2026-01-01T00:00:00+00:00", reason),
+            "INSERT INTO unresolved_refs (source_node_pk, target_name, kind_id, status, "
+            "first_seen_id, attempts, failure_reason) VALUES (?, ?, ?, ?, ?, 1, ?)",
+            (source_pk[0], target, kind_id[0], status, seen[0], reason),
         )
 
 
@@ -909,7 +925,8 @@ class TestStoreTables:
         assert body["name"] == "symbols"
         assert body["rows"] == 3
         cols = {c["name"] for c in body["columns"]}
-        assert {"node_id", "name", "kind", "path", "line", "col"} <= cols
+        # v8 interns the text keys: the detail reports the real (physical) columns.
+        assert {"node_pk", "name", "kind_id", "path_id", "line", "col"} <= cols
 
     def test_unknown_table_404(self, server: WebviewServer) -> None:
         status, _, _ = _http(server, "/api/store/tables/nope")

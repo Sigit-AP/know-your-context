@@ -100,7 +100,7 @@ class TestResolution:
 
     def test_name_tail_resolution_for_references(self, store: EventStore, doc_section: str) -> None:
         target = add_symbol(store, "mod.helper", "function", "src/h.py", 3)
-        add_ref(store, doc_section, "deep.qual.helper", "references", name_tail="helper")
+        add_ref(store, doc_section, "src/mod.helper", "references")
         report = resolve_pending(store)
         assert report.resolved == 1
         assert store.outgoing_edges(doc_section, kinds=("references",))[0].target == target

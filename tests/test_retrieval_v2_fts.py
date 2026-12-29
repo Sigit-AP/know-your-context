@@ -145,9 +145,19 @@ class TestEventDrivenFreshness:
         add_symbol(store, "alpha", "function", "a.py", 1)
         assert ensure_fts_index(store) is True
         with store.transaction() as conn:
+            node_pk = conn.execute("SELECT node_pk FROM nodes WHERE node_id = 'function:zz:0'").fetchone()
+            if node_pk is None:
+                conn.execute("INSERT INTO nodes (node_id) VALUES ('function:zz:0')")
+                node_pk = conn.execute("SELECT node_pk FROM nodes WHERE node_id = 'function:zz:0'").fetchone()
+            kind_id = conn.execute("SELECT kind_id FROM kinds WHERE kind = 'function'").fetchone()[0]
+            path_id = conn.execute("SELECT path_id FROM paths WHERE path = 'b.py'").fetchone()
+            if path_id is None:
+                conn.execute("INSERT INTO paths (path) VALUES ('b.py')")
+                path_id = conn.execute("SELECT path_id FROM paths WHERE path = 'b.py'").fetchone()
             conn.execute(
-                "INSERT INTO symbols (node_id, name, kind, path, line, col, name_tail) "
-                "VALUES ('function:zz:0', 'beta', 'function', 'b.py', 1, 0, 'beta')"
+                "INSERT INTO symbols (node_pk, name, kind_id, path_id, line, col) "
+                "VALUES (?, 'beta', ?, ?, 1, 0)",
+                (node_pk[0], kind_id, path_id[0]),
             )
         assert ensure_fts_index(store) is True
         with store.read() as conn:
@@ -179,7 +189,8 @@ class TestMatch:
         ensure_fts_index(store)
         with store.read() as conn:
             rows = conn.execute(
-                f"SELECT node_id FROM {FTS_TABLE} CROSS JOIN symbols s ON s.rowid = {FTS_TABLE}.rowid "
+                f"SELECT n.node_id FROM {FTS_TABLE} CROSS JOIN symbols s ON s.node_pk = {FTS_TABLE}.rowid "
+                f"JOIN nodes n ON s.node_pk = n.node_pk "
                 f"WHERE {FTS_TABLE} MATCH ?",
                 (build_fts_query(("authenticate",)),),
             ).fetchall()
@@ -211,7 +222,7 @@ class TestMatch:
         with store.read() as conn:
             rows = conn.execute(
                 f"SELECT s.name, bm25({FTS_TABLE}, 20.0, 5.0, 1.0) AS rank "
-                f"FROM {FTS_TABLE} CROSS JOIN symbols s ON s.rowid = {FTS_TABLE}.rowid "
+                f"FROM {FTS_TABLE} CROSS JOIN symbols s ON s.node_pk = {FTS_TABLE}.rowid "
                 f"WHERE {FTS_TABLE} MATCH ? ORDER BY rank",
                 (build_fts_query(("alpha",)),),
             ).fetchall()

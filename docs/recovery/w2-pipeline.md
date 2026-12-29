@@ -49,7 +49,9 @@ dengan `ingest_path(path, *, incremental=True, recursive=True, resolve=True) -> 
 8. **Budget fail-closed**: `IngestionBudget(max_files∈[1,65536], max_nodes, max_edges,
    max_refs, max_file_bytes)`; total terlampaui → `IngestionBudgetError`
    (`INGESTION_BUDGET_EXCEEDED`) + audit failure; batch file saat itu rollback penuh
-   (state file lama utuh).
+   (state file lama utuh). `max_refs=0` (default) menurunkan jatah dari byte yang
+   benar-benar di-walk (`refs_budget_for`: 1 ref per 64 B, lantai 65.536, plafon
+   2.097.152); nilai positif dipakai apa adanya.
 
 ## Fallback sibling (saat modul belum ada)
 

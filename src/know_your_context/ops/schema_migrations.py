@@ -57,7 +57,7 @@ VERSIONS_DIR = Path(__file__).resolve().parent.parent / "migrations" / "versions
 MIN_SQLITE_FOR_DROP_COLUMN = (3, 35, 0)
 
 #: Rollback stops at the file-migration era (v1/v2 have no down scripts).
-SUPPORTED_DOWN_TARGETS: frozenset[int] = frozenset({2, 3, 4, 5})
+SUPPORTED_DOWN_TARGETS: frozenset[int] = frozenset({2, 3, 4, 5, 6, 7, 8, 9})
 
 #: Tables the v3 migration owns (dropped by its down script).
 _V3_TABLES: tuple[str, ...] = ("files", "symbols", "graph_edges", "unresolved_refs")
@@ -183,6 +183,61 @@ MIGRATIONS: tuple[Migration, ...] = (
         # (indexes/triggers/counter): rollback loses no user data.
         data_guard_sql=None,
     ),
+    Migration(
+        version=7,
+        name="index_diet",
+        description=(
+            "index diet (W-A): drop idx_graph_edges_identity, idx_symbols_name and "
+            "idx_unresolved_failed_tail; edge dedup moves to a WHERE NOT EXISTS probe and "
+            "exact-name lookups seek idx_symbols_lower_name"
+        ),
+        up_file="0007_up.sql",
+        down_file="0007_down.sql",
+        # Indexes are structural: rollback rebuilds them from table content.
+        data_guard_sql=None,
+    ),
+    Migration(
+        version=8,
+        name="interning_diet",
+        description=(
+            "artifact size (W-A phase 2): intern paths/nodes/kinds (TEXT -> INTEGER FK), "
+            "drop the derived columns symbols.name_tail/files.path_rev, and drop the indexes "
+            "the interning and derived-column diet make redundant"
+        ),
+        up_file="0008_up.sql",
+        down_file="0008_down.sql",
+        # The interning is a lossless encoding and every dropped column/index is
+        # derived or structural: rollback loses no user data.
+        data_guard_sql=None,
+    ),
+    Migration(
+        version=9,
+        name="unresolved_refs_diet",
+        description=(
+            "unresolved_refs diet (W-C): intern the first_seen provenance marker into "
+            "first_seen(seen) and drop the derived name_tail column, which the read path "
+            "reconstructs from (kind, target_name)"
+        ),
+        up_file="0009_up.sql",
+        down_file="0009_down.sql",
+        # first_seen is a lossless interning and name_tail is provably derivable
+        # (proven by tests/test_store_v9.py's round-trip): no user data is lost.
+        data_guard_sql=None,
+    ),
+    Migration(
+        version=10,
+        name="nodes_node_id_unique",
+        description=(
+            "nodes.node_id UNIQUE: every intern is a node_id lookup and the column was "
+            "neither UNIQUE nor indexed, so each probe was a full table scan "
+            "(15.5207 ms -> 0.0172 ms per probe on a 107k-node store, 902x)"
+        ),
+        up_file="0010_up.sql",
+        down_file="0010_down.sql",
+        # Pure rebuild of an index/constraint: no row is added, removed or
+        # rewritten, so rollback loses no user data.
+        data_guard_sql=None,
+    ),
 )
 
 _MIGRATION_BY_VERSION = {migration.version: migration for migration in MIGRATIONS}
@@ -222,6 +277,10 @@ def _column_exists(conn: sqlite3.Connection, table: str, column: str) -> bool:
     return any(str(row["name"]) == column for row in conn.execute(f"PRAGMA table_info({table})"))  # noqa: S608
 
 
+def _index_exists(conn: sqlite3.Connection, name: str) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?", (name,)).fetchone() is not None
+
+
 def recorded_schema_version(path: str | Path) -> int:
     """The highest version in ``schema_versions`` (0 when the ledger is absent)."""
     conn = _connect_rw(path)
@@ -235,6 +294,51 @@ def recorded_schema_version(path: str | Path) -> int:
 
 
 # ------------------------------------------------------------------ verify
+
+
+def _check_index_diet(conn: sqlite3.Connection, recorded: int, problems: list[str]) -> None:
+    """v7 (W-A index diet): dieted indexes gone at v7+, present below it."""
+    dieted = ("idx_graph_edges_identity", "idx_symbols_name", "idx_unresolved_failed_tail")
+    present = [name for name in dieted if _index_exists(conn, name)]
+    if recorded >= 7 and present:
+        problems.append(f"schema_versions records v7 but dieted indexes still exist: {present}")
+    if _MIN_EXPLICIT_VERSION <= recorded < 7 and len(present) != len(dieted):
+        missing = [name for name in dieted if name not in present]
+        problems.append(f"schema_versions records v{recorded} but pre-v7 indexes are missing: {missing}")
+
+
+def _check_interning_tables(conn: sqlite3.Connection, recorded: int, problems: list[str]) -> None:
+    """v8 (W-A phase 2): interning tables present at v8+, absent below it."""
+    interning = ("paths", "nodes", "kinds")
+    present = [name for name in interning if _table_exists(conn, name)]
+    if recorded >= 8 and len(present) != len(interning):
+        missing = [name for name in interning if name not in present]
+        problems.append(f"schema_versions records v8 but interning tables are missing: {missing}")
+    if _MIN_EXPLICIT_VERSION <= recorded < 8 and present:
+        problems.append(f"interning tables exist without a v8 schema_versions record: {present}")
+
+
+def _check_unresolved_diet(conn: sqlite3.Connection, recorded: int, problems: list[str]) -> None:
+    """v9 (W-C unresolved_refs diet): interning table and column shape."""
+    if not _table_exists(conn, "unresolved_refs"):
+        return
+    has_first_seen_table = _table_exists(conn, "first_seen")
+    has_first_seen_id = _column_exists(conn, "unresolved_refs", "first_seen_id")
+    stale = [column for column in ("first_seen", "name_tail") if _column_exists(conn, "unresolved_refs", column)]
+    if recorded >= 9:
+        if not has_first_seen_table:
+            problems.append("schema_versions records v9 but the first_seen table is missing")
+        if not has_first_seen_id:
+            problems.append("schema_versions records v9 but unresolved_refs.first_seen_id is missing")
+        if stale:
+            problems.append(f"schema_versions records v9 but unresolved_refs still has {stale}")
+        return
+    if has_first_seen_table or has_first_seen_id:
+        problems.append("first_seen/first_seen_id exists without a v9 schema_versions record")
+    elif _MIN_EXPLICIT_VERSION <= recorded < 9:
+        missing = [column for column in ("first_seen", "name_tail") if column not in stale]
+        if missing:
+            problems.append(f"schema_versions records v{recorded} but unresolved_refs lost {missing}")
 
 
 def verify_schema(path: str | Path) -> dict[str, Any]:
@@ -269,7 +373,9 @@ def verify_schema(path: str | Path) -> dict[str, Any]:
             problems.append("node_leases exists without a v5 schema_versions record")
         has_name_tail = _table_exists(conn, "symbols") and _column_exists(conn, "symbols", "name_tail")
         has_watch = _table_exists(conn, "symbols_watch")
-        if recorded >= 6 and not has_name_tail:
+        # v8 drops symbols.name_tail (computed at query time), so the name_tail
+        # check only applies to stores that have not yet reached v8.
+        if 6 <= recorded < 8 and not has_name_tail:
             problems.append("schema_versions records v6 but symbols.name_tail is missing")
         if recorded >= 6 and not has_watch:
             problems.append("schema_versions records v6 but the symbols_watch table is missing")
@@ -277,6 +383,11 @@ def verify_schema(path: str | Path) -> dict[str, Any]:
             problems.append("symbols.name_tail exists without a v6 schema_versions record")
         if _MIN_EXPLICIT_VERSION <= recorded < 6 and has_watch:
             problems.append("symbols_watch exists without a v6 schema_versions record")
+        # v7 (W-A index diet) and v8 (W-A phase 2): the ledger alone answers
+        # which side of each rebuild this store sits on.
+        _check_index_diet(conn, recorded, problems)
+        _check_interning_tables(conn, recorded, problems)
+        _check_unresolved_diet(conn, recorded, problems)
         return {
             "recorded_version": recorded,
             "versions": versions,

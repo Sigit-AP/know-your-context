@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "competitive-corpus-admitted.v1",
+  "title": "Admitted competitive corpus manifest",
+  "description": "Executable admission record, distinct from source-selection proposals. content_hashes is the authoritative global inventory and uniqueItems prevents content reuse between levels.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "status", "admission_mode", "source_revisions", "content_hashes", "levels"],
+  "properties": {
+    "schema": {"const": "competitive-corpus-admitted.v1"},
+    "status": {"const": "admitted"},
+    "admission_mode": {"enum": ["exact", "lower_bound"]},
+    "source_revisions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/sourceRevision"}
+    },
+    "content_hashes": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/sha256"}
+    },
+    "levels": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/level"}
+    }
+  },
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "totals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file_count", "loc", "bytes"],
+      "properties": {
+        "file_count": {"type": "integer", "minimum": 0},
+        "loc": {"type": "integer", "minimum": 0},
+        "bytes": {"type": "integer", "minimum": 0}
+      }
+    },
+    "sourceRevision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_id", "kind", "revision", "verified", "verification_sha256"],
+      "properties": {
+        "source_id": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["git_commit", "archive_sha256"]},
+        "revision": {"type": "string", "minLength": 1},
+        "verified": {"const": true},
+        "verification_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_id", "path", "sha256", "loc", "bytes"],
+      "properties": {
+        "source_id": {"type": "string", "minLength": 1},
+        "path": {"type": "string", "minLength": 1},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "loc": {"type": "integer", "minimum": 0},
+        "bytes": {"type": "integer", "minimum": 0}
+      }
+    },
+    "level": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "requirements", "actual_totals", "files"],
+      "properties": {
+        "level": {"enum": ["L1", "L2", "L3", "L4", "L5", "L6"]},
+        "requirements": {"$ref": "#/$defs/totals"},
+        "actual_totals": {"$ref": "#/$defs/totals"},
+        "files": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/file"}}
+      }
+    }
+  }
+}

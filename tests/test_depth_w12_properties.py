@@ -24,6 +24,7 @@ from pathlib import Path
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from _graph_views import edge_rows
 from know_your_context.ingest.extractor import TreeSitterExtractor
 from know_your_context.ingest.languages import get_spec
 from know_your_context.resolve.lang_helpers import HELPERS
@@ -58,10 +59,7 @@ def _store(tmp_path: Path) -> EventStore:
 
 def _dump(store: EventStore) -> str:
     with store.read() as conn:
-        rows = conn.execute(
-            "SELECT source, target, kind, metadata, provenance FROM graph_edges "
-            "ORDER BY source, target, kind, metadata, provenance"
-        ).fetchall()
+        rows = edge_rows(conn, order_by="source, target, kind, metadata, provenance")
     return "\n".join("|".join(str(col) for col in row) for row in rows)
 
 
@@ -180,7 +178,12 @@ def test_synthesis_never_overwrites_parse_edges(tmp_path: Path, payload):
         # no duplicate identity edges
         with store.read() as conn:
             dupes = conn.execute(
-                "SELECT source, target, kind, COUNT(*) c FROM graph_edges GROUP BY source, target, kind HAVING c > 1"
+                "SELECT ns.node_id AS source, nt.node_id AS target, k.kind AS kind, COUNT(*) AS c "
+                "FROM graph_edges e "
+                "JOIN nodes ns ON e.source_pk = ns.node_pk "
+                "JOIN nodes nt ON e.target_pk = nt.node_pk "
+                "JOIN kinds k ON e.kind_id = k.kind_id "
+                "GROUP BY ns.node_id, nt.node_id, k.kind HAVING c > 1"
             ).fetchall()
         assert dupes == []
     finally:

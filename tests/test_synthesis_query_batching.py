@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pytest
 
+from _graph_views import edge_rows
 from know_your_context.resolve.synthesis import (
     PASS_MODULE_MEMBER_CALLS,
     SynthesisConfig,
@@ -74,7 +75,7 @@ def _build_fanout_store(store: EventStore, count: int) -> list[str]:
         store.add_graph_edge(caller, f"file:{mod_a}", "imports", provenance=PARSE)
         store.add_graph_edge(caller, f"file:{mod_b}", "imports", provenance=PARSE)
         ref_id = store.insert_unresolved_ref(
-            source_node_id=caller, target_name=f"helper{index}", kind="calls", name_tail=None, first_seen=SEEN
+            source_node_id=caller, target_name=f"helper{index}", kind="calls", first_seen=SEEN
         )
         store.record_resolution_attempt(ref_id, outcome="failed", reason="no_resolution")
         expected_targets.append(helper)
@@ -106,12 +107,13 @@ def test_module_member_calls_batched_regardless_of_candidate_count(store: EventS
     # behavior pin: every caller resolved to its own helper, refs resolved
     assert entry.inserted == 30
     with store.read() as conn:
-        edges = conn.execute(
-            "SELECT source, target, kind FROM graph_edges WHERE provenance = 'synthesis:module_member_calls' "
-            "ORDER BY source"
-        ).fetchall()
+        edges = edge_rows(
+            conn,
+            where="e.provenance = 'synthesis:module_member_calls'",
+            order_by="source",
+        )
         statuses = conn.execute("SELECT status FROM unresolved_refs").fetchall()
-    assert {(str(s), str(t), str(k)) for s, t, k in edges} == {
+    assert {(str(s["source"]), str(s["target"]), str(s["kind"])) for s in edges} == {
         (f"fn:caller{index}", expected_targets[index], "calls") for index in range(30)
     }
     assert [str(row[0]) for row in statuses] == ["resolved"] * 30

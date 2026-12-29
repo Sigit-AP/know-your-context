@@ -14,6 +14,7 @@ import hashlib
 import pytest
 
 from _doc_fixtures import build_encrypted_pdf_bytes, build_pdf_bytes
+from _graph_views import edge_rows, symbol_rows, unresolved_ref_rows
 from _ingest_fakes import ToyResolver, write_fixture
 from know_your_context.graph_model import SplitThresholds, file_node_id, make_node_id
 from know_your_context.ingest.documents import DOCUMENT_EXTRACTION_VERSION
@@ -42,17 +43,17 @@ def write_pdf(root, relpath, pages):
 
 def symbols(store, path):
     with store.read() as conn:
-        return conn.execute("SELECT * FROM symbols WHERE path = ? ORDER BY node_id", (path,)).fetchall()
+        return symbol_rows(conn, where="path = ?", params=(path,))
 
 
 def edges(store):
     with store.read() as conn:
-        return conn.execute("SELECT * FROM graph_edges ORDER BY source, target").fetchall()
+        return edge_rows(conn, order_by="source, target")
 
 
 def refs(store):
     with store.read() as conn:
-        return conn.execute("SELECT * FROM unresolved_refs ORDER BY ref_id").fetchall()
+        return unresolved_ref_rows(conn)
 
 
 # ------------------------------------------------------------------ routing

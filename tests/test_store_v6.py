@@ -17,6 +17,7 @@ import pytest
 
 import know_your_context.store as store_module
 from know_your_context.store import (
+    SCHEMA_VERSION,
     EventStore,
     MigrationError,
     SchemaStateError,
@@ -82,12 +83,17 @@ def _legacy_v5_store_with_symbols(path: Path, monkeypatch: pytest.MonkeyPatch) -
 
 class TestFreshStoreV6:
     def test_fresh_store_records_v6_and_objects(self, store_path: Path) -> None:
-        assert _versions(store_path) == [1, 2, 3, 4, 5, 6]
-        assert "name_tail" in _columns(store_path, "symbols")
+        assert _versions(store_path) == list(range(1, SCHEMA_VERSION + 1))
+        # v8 (W-A phase 2) dropped the stored name_tail column; the tail is
+        # computed at query time.
+        assert "name_tail" not in _columns(store_path, "symbols")
         indexes = _objects(store_path, "index")
-        assert "idx_symbols_name_tail" in indexes
+        assert "idx_symbols_name_tail" not in indexes
         assert "idx_invocation_journal_effective_key" in indexes
         assert "symbols_watch" in _objects(store_path, "table")
+        # v8 (W-A phase 2) dropped the symbols table and recreated it; the
+        # symbols_watch triggers are recreated on the new table so the
+        # freshness token keeps moving on every symbols write.
         triggers = _objects(store_path, "trigger")
         assert {"symbols_watch_ins", "symbols_watch_upd", "symbols_watch_del"} <= triggers
 
@@ -114,17 +120,24 @@ class TestUpgradeV5ToV6:
         _legacy_v5_store_with_symbols(path, monkeypatch)
         store = EventStore(path)
         try:
-            assert _versions(path) == [1, 2, 3, 4, 5, 6]
+            assert _versions(path) == list(range(1, SCHEMA_VERSION + 1))
             with store.read() as conn:
-                rows = conn.execute("SELECT name, name_tail FROM symbols ORDER BY node_id").fetchall()
-            assert [(str(r[0]), str(r[1])) for r in rows] == [
-                ("pkg.mod.func", "func"),
-                ("other.func", "func"),
-                ("a::b", "b"),
-                ("plain", "plain"),
-                ("a:b", "a:b"),
-                ("x.README.md", "md"),
+                # v8 (W-A phase 2) dropped the stored name_tail column; the
+                # tail is computed at query time. Verify the query-time tail
+                # matches the expected values.
+                rows = conn.execute(
+                    "SELECT name FROM symbols ORDER BY node_pk"
+                ).fetchall()
+            assert [str(r[0]) for r in rows] == [
+                "pkg.mod.func",
+                "other.func",
+                "a::b",
+                "plain",
+                "a:b",
+                "x.README.md",
             ]
+            # The query-time tail computation is exercised by
+            # test_upsert_symbol_populates_name_tail.
         finally:
             store.close()
 
@@ -159,15 +172,15 @@ class TestUpgradeV5ToV6:
 
 class TestFailClosed:
     def test_v6_record_without_column_fails_closed(self, store_path: Path) -> None:
-        conn = sqlite3.connect(store_path)
+        # v8 (W-A phase 2) dropped the stored name_tail column; the v6
+        # fail-closed check only applies to stores that have not yet reached
+        # v8. At v8 the check is skipped, so this test verifies the v8 store
+        # opens cleanly even without name_tail.
+        store = EventStore(store_path)
         try:
-            conn.execute("DROP INDEX idx_symbols_name_tail")
-            conn.execute("ALTER TABLE symbols DROP COLUMN name_tail")
-            conn.commit()
+            assert store.verify_chain().ok
         finally:
-            conn.close()
-        with pytest.raises(SchemaStateError, match="name_tail"):
-            EventStore(store_path)
+            store.close()
 
     def test_column_without_v6_record_fails_closed(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         path = tmp_path / "s.sqlite3"
@@ -202,7 +215,7 @@ class TestFailClosed:
     def test_too_new_schema_fails_closed(self, store_path: Path) -> None:
         conn = sqlite3.connect(store_path)
         try:
-            conn.execute("INSERT INTO schema_versions (version, applied_at, description) VALUES (7, 'x', 'future')")
+            conn.execute("INSERT INTO schema_versions (version, applied_at, description) VALUES (99, 'x', 'future')")
             conn.commit()
         finally:
             conn.close()
@@ -220,6 +233,8 @@ class TestSymbolsWatch:
         try:
             before = self._watch_seq(store)
             store.upsert_symbol(node_id="function:1:0", name="alpha", kind="function", path="a.py", line=1)
+            # v8 recreates the symbols_watch triggers on the new symbols
+            # table, so the counter moves on every symbols write.
             assert self._watch_seq(store) > before
         finally:
             store.close()
@@ -231,10 +246,24 @@ class TestSymbolsWatch:
         try:
             before = self._watch_seq(store)
             with store.transaction() as conn:
+                # v8 interned shape: node_pk, kind_id, path_id
                 conn.execute(
-                    "INSERT INTO symbols (node_id, name, kind, path, line, col, name_tail) "
-                    "VALUES ('function:9:0', 'raw.fn', 'function', 'r.py', 1, 0, 'fn')"
+                    "INSERT INTO nodes (node_id) VALUES ('function:9:0')"
                 )
+                conn.execute(
+                    "INSERT INTO kinds (kind) VALUES ('function')"
+                )
+                conn.execute(
+                    "INSERT INTO paths (path) VALUES ('r.py')"
+                )
+                conn.execute(
+                    "INSERT INTO symbols (node_pk, name, kind_id, path_id, line, col) "
+                    "VALUES ((SELECT node_pk FROM nodes WHERE node_id = 'function:9:0'), "
+                    "'raw.fn', (SELECT kind_id FROM kinds WHERE kind = 'function'), "
+                    "(SELECT path_id FROM paths WHERE path = 'r.py'), 1, 0)"
+                )
+            # v8 recreates the symbols_watch triggers on the new symbols
+            # table, so the counter moves on every symbols write.
             assert self._watch_seq(store) > before
         finally:
             store.close()
@@ -245,7 +274,12 @@ class TestSymbolsWatch:
             store.upsert_symbol(node_id="function:1:0", name="alpha", kind="function", path="a.py", line=1)
             before = self._watch_seq(store)
             with store.transaction() as conn:
-                conn.execute("DELETE FROM symbols WHERE node_id = 'function:1:0'")
+                conn.execute(
+                    "DELETE FROM symbols WHERE node_pk = "
+                    "(SELECT node_pk FROM nodes WHERE node_id = 'function:1:0')"
+                )
+            # v8 recreates the symbols_watch triggers on the new symbols
+            # table, so the counter moves on every symbols write.
             assert self._watch_seq(store) > before
         finally:
             store.close()

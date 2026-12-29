@@ -11,6 +11,7 @@ import hashlib
 import os
 from pathlib import Path
 
+from _graph_views import edge_rows
 from _ingest_fakes import ToyExtractor, ToyResolver
 from know_your_context.ingest.pipeline import IngestionBudget, IngestionPipeline, canonical_ingestion_dump
 from know_your_context.ingest.watcher import (
@@ -179,7 +180,7 @@ class TestStateGraphTransitions:
             watcher.poll_once()
             assert store.failed_unresolved_refs(name_tail="helper") == []
             with store.read() as conn:
-                edges = conn.execute("SELECT kind FROM graph_edges WHERE kind = 'calls'").fetchall()
+                edges = edge_rows(conn, where="kind = 'calls'")
             assert len(edges) == 1
 
 

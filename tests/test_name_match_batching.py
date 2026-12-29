@@ -67,7 +67,6 @@ def test_resolve_unmatched_batched_regardless_of_ref_count(store: EventStore) ->
                 source_node_id=f"file:{caller_path}",
                 target_name=f"helper{index}",
                 kind="calls",
-                name_tail=None,
                 first_seen=SEEN,
             )
             store.record_resolution_attempt(ref_id, outcome="failed", reason="no_resolution")

@@ -1,0 +1,27 @@
+-- Schema v10 up: index ``nodes.node_id``, which every intern lookup needs.
+--
+-- Every intern operation (``_intern_node`` / ``_intern_nodes_bulk``) is a lookup
+-- by ``node_id``. Under v8/v9 the column was declared ``TEXT NOT NULL`` with no
+-- index and no constraint, so SQLite planned every probe as ``SCAN nodes``.
+-- Measured on a 107,539-node store (django tree):
+--
+--   probe before : 15.5207 ms      plan: SCAN nodes
+--   probe after  :  0.0172 ms      plan: SEARCH nodes USING COVERING INDEX (node_id=?)
+--   speedup      : 902x
+--
+-- ``paths.path`` and ``kinds.kind`` were both declared UNIQUE in v8; ``nodes``
+-- alone was not, and that single omission is what made repo-scale ingest
+-- superlinear in tree size (~0.83 s per walked file at 6,539 files vs ~0.025
+-- s/file at 100 files).
+--
+-- Why an index and not an inline UNIQUE constraint: ``symbols``,
+-- ``graph_edges`` and ``unresolved_refs`` reference ``nodes(node_pk)`` by
+-- foreign key, so rebuilding ``nodes`` is refused by SQLite. A named UNIQUE
+-- index gives the identical uniqueness guarantee and the identical query plan
+-- without touching a single row.
+--
+-- Lossless and reversible: no row is added, removed or rewritten.
+--
+-- Mirrors ``store._SCHEMA_V10_STATEMENTS``; parity is pinned by tests.
+
+CREATE UNIQUE INDEX idx_nodes_node_id ON nodes (node_id);

@@ -564,32 +564,27 @@ class _ReplayState:
 
 
 def _code_index_counts(store: Any) -> tuple[int, int]:
-    """``(files, symbols)`` code-index counts, without a table-scan ``COUNT(*)``.
+    """``(files, symbols)`` code-index counts — the store's exact live rows.
 
-    SUB-210: ``COUNT(*)`` over the ingested ``symbols`` table walks every
-    table page — on the 181k-symbol L4 store that maps ~60 MB of sqlite pages
-    into the caller's RSS just to count (measured per query process at stack
-    build; the pages are OS-shared but count in every process's RSS). The
-    rows are ingested append-only under the implicit rowid, so ``MAX(rowid)``
-    reads a single btree leaf: equal to the live count for any store without
-    deletions, O(1) pages either way. Deterministic per store — every process
-    reaches the same number, which is all :func:`resolve_artifact_cap`'
-    contract requires. If the schema ever loses rowid, fall back to the
-    store's own exact count (the historical ``COUNT(*)`` path).
+    SUB-210 kept this read to a single btree leaf with ``MAX(rowid)``: the
+    pre-v8 ``symbols`` table had a dense implicit rowid, and ``COUNT(*)``
+    walked a wide covering index that mapped ~60 MB of pages into a query
+    process's RSS on the 181k-symbol L4 store. Schema v8 breaks that premise:
+    ``symbols``' only key is now ``node_pk INTEGER PRIMARY KEY``, so rowid is
+    an alias of the *shared* interning id space and ``MAX(rowid)`` returns the
+    highest interned node — which counts file nodes and edge endpoints that
+    are not symbols at all (measured on a 10-module corpus: 80 vs 70, i.e.
+    exactly the 10 file nodes). The same v7/v8 index diet dropped the wide
+    ``idx_symbols_lower_name``, so the exact count now scans the narrow
+    ``idx_symbols_path`` covering index: measured on the admitted L4 store
+    (181,845 symbols) at 7.7 ms and +3.0 MB RSS. Exactness wins — the build
+    gate compares this against :meth:`EventStore.code_index_size`, and one
+    store must never answer two different counts.
     """
     counter = getattr(store, "code_index_size", None)
     if counter is None:
         return (0, 0)
-    try:
-        with store.read() as conn:
-            files = conn.execute("SELECT MAX(rowid) AS n FROM files").fetchone()
-            symbols = conn.execute("SELECT MAX(rowid) AS n FROM symbols").fetchone()
-    except Exception:  # noqa: BLE001 - fail back to the store's exact count
-        return counter()
-    return (
-        0 if files is None or files["n"] is None else int(files["n"]),
-        0 if symbols is None or symbols["n"] is None else int(symbols["n"]),
-    )
+    return counter()
 
 
 def resolve_artifact_cap(store: Any) -> int:
@@ -659,6 +654,11 @@ def resolve_fragment_bounds(store: Any) -> tuple[int, int, int]:
     # Parent links alone need one edge per applied node; relations add more.
     max_edges = min(max(MAX_SEMANTIC_FRAGMENT_EDGES, 2 * max_nodes), FRAGMENT_GATE_EDGE_CEILING)
     return (max_nodes, max_edges, resolve_artifact_cap(store))
+
+
+def _describe_edges(edges: list[tuple[str, str, str]]) -> str:
+    """``source-[relation]->target`` for up to three edges (log/error detail)."""
+    return "; ".join(f"{source}-[{relation_kind}]->{target}" for source, target, relation_kind in edges[:3])
 
 
 class GraphProjector:
@@ -1087,12 +1087,21 @@ class GraphProjector:
                 *(("context_tags", tag) for tag in node.context_tags),
             )
             source_file = self._sanitize_entry(raw_source, node_id, "source_file")
+            # Code-tier nodes are tree-sitter output: their ``<kind>:<digest>``
+            # ids are canonical, exactly like a deterministic extractor's. They
+            # must be stamped ``ast`` so Graphify's legacy-stem id migration
+            # (``build._semantic_id_remap``) leaves them alone — otherwise a file
+            # whose stem equals a node kind (``module.py``, ``_Variable.py``)
+            # re-keys every ``module:``/``variable:`` id in it and the published
+            # links keep pointing at the pre-build ids (dangling endpoints).
+            # Knowledge-tier ids are the store's own and stay ``semantic``.
+            code_tier = bool(node.payload.get("node_kind"))
             node_dicts[node_id] = {
                 "id": node.node_id,
                 "label": summary or node.node_id,
                 "file_type": "document",
                 "source_file": source_file,
-                "_origin": "semantic",
+                "_origin": "ast" if code_tier else "semantic",
                 "domain": node.domain.value,
                 "kind": node.kind.value,
                 "lifecycle_status": node.lifecycle_status.value,
@@ -1114,10 +1123,18 @@ class GraphProjector:
 
         edges: list[dict[str, Any]] = []
         seen: set[tuple[str, str, str]] = set()
+        absent_endpoint: list[tuple[str, str, str]] = []
 
         def _edge(source: str, target: str, relation_kind: str) -> None:
             key = (source, target, relation_kind)
-            if key in seen or source not in node_dicts or target not in node_dicts:
+            if key in seen:
+                return
+            if source not in node_dicts or target not in node_dicts:
+                # The edge is not emitted (an endpoint is not a published node:
+                # a retired id, or a node quarantined above). Resolved below:
+                # a node this store used to hold is a counted, reported skip; an
+                # id the store never held is a corrupt replay and fails closed.
+                absent_endpoint.append((source, target, relation_kind))
                 return
             seen.add(key)
             confidence = CONFIDENCE_BY_RELATION.get(RelationKind(relation_kind), "EXTRACTED")
@@ -1140,6 +1157,28 @@ class GraphProjector:
         for relation in relations:
             _edge(relation.source_node_id, relation.target_node_id, relation.kind.value)
 
+        if absent_endpoint:
+            # Fail closed first: an endpoint the store NEVER held cannot come
+            # from a retire (a retired node keeps its revision, so it is known)
+            # — the event log and the node table disagree, and publishing a
+            # filtered graph would hide that corruption.
+            unknown = [
+                edge
+                for edge in absent_endpoint
+                if (edge[0] not in node_dicts and self._store.node_version(edge[0]) == 0)
+                or (edge[1] not in node_dicts and self._store.node_version(edge[1]) == 0)
+            ]
+            if unknown:
+                raise ProjectionValidationError(
+                    f"extraction replay references {len(unknown)} relation endpoint(s) this store never held: "
+                    + _describe_edges(unknown)
+                )
+            logger.warning(
+                "projection did not emit %d relation edge(s) whose endpoint is not a live node "
+                "(retired or quarantined): %s",
+                len(absent_endpoint),
+                _describe_edges(absent_endpoint),
+            )
         return {"nodes": list(node_dicts.values()), "edges": edges, "hyperedges": []}, quarantined
 
     # ----------------------------------------------------------------- build
@@ -1193,7 +1232,34 @@ class GraphProjector:
             if sig is not None:
                 item["community_sig"] = sig
             node_list.append(item)
-        link_list = [dict(edge) for edge in extraction["edges"]]
+
+        # Endpoint integrity of the published read model: an edge may only name
+        # ids that the same generation publishes as nodes. ``build_graph`` runs
+        # Graphify's reconciliation passes (legacy id migration, ghost merge,
+        # doc-twin merge), any of which can re-key or drop a node id that the
+        # extraction's edge list still names; publishing such an edge produces a
+        # graph.json the pinned loader turns into a phantom node and the
+        # read-model validator refuses (``does not match any node id``). The
+        # skip is counted and reported in the artifact set and the log — never
+        # swallowed silently. A dangling endpoint *in the extraction itself* is
+        # still a build-gate failure above (fail closed).
+        published_ids = {str(item["id"]) for item in node_list}
+        link_list: list[dict[str, Any]] = []
+        skipped_links: list[dict[str, Any]] = []
+        for edge in extraction["edges"]:
+            if str(edge.get("source")) in published_ids and str(edge.get("target")) in published_ids:
+                link_list.append(dict(edge))
+            else:
+                skipped_links.append(dict(edge))
+        if skipped_links:
+            logger.warning(
+                "projection skipped %d edge(s) whose endpoint is not a published node: %s",
+                len(skipped_links),
+                "; ".join(
+                    f"{edge.get('source')}-[{edge.get('relation')}]->{edge.get('target')}"
+                    for edge in skipped_links[:3]
+                ),
+            )
 
         graph_data = {
             "directed": True,
@@ -1217,6 +1283,7 @@ class GraphProjector:
             f"corpus: {self._corpus_label}",
             f"nodes: {len(node_list)}",
             f"edges: {len(link_list)}",
+            f"edges skipped (endpoint not published): {len(skipped_links)}",
             f"communities: {len(signatures)}",
             "confidence: "
             + " ".join(f"{name}={confidences.count(name)}" for name in ("EXTRACTED", "INFERRED", "AMBIGUOUS")),
@@ -1236,6 +1303,7 @@ class GraphProjector:
                     "counts": {
                         "nodes": len(node_list),
                         "edges": len(link_list),
+                        "edges_skipped_dangling": len(skipped_links),
                         "communities": len(signatures),
                     },
                     "god_nodes": god_nodes,

@@ -42,6 +42,7 @@ from pathlib import Path
 
 import pytest
 
+from _graph_views import edge_rows
 from know_your_context.resolve import BatchReport, ReferenceResolver
 from know_your_context.store import EventStore
 
@@ -81,11 +82,8 @@ def add_ref(
     kind: str = "calls",
     *,
     source: str,
-    tail: str | None = None,
 ) -> int:
-    return store.insert_unresolved_ref(
-        source_node_id=source, target_name=target, kind=kind, name_tail=tail, first_seen=SEEN
-    )
+    return store.insert_unresolved_ref(source_node_id=source, target_name=target, kind=kind, first_seen=SEEN)
 
 
 def resolve(store: EventStore) -> BatchReport:
@@ -100,10 +98,7 @@ def outcome_of(report: BatchReport, ref_id: int):
 
 def edges_of(store: EventStore) -> list[tuple[object, ...]]:
     with store.read() as conn:
-        return [
-            tuple(row)
-            for row in conn.execute("SELECT source, target, kind FROM graph_edges ORDER BY edge_id")
-        ]
+        return [(row["source"], row["target"], row["kind"]) for row in edge_rows(conn)]
 
 
 # --------------------------------------------------- flat module fallback
@@ -202,7 +197,7 @@ class TestImportBinding:
         add_symbol(store, "function:user-main", "main", "00000_user.py")
         binding_node = "import:user-compress"
         add_symbol(store, binding_node, binding_name, "00000_user.py", kind="import", line=9)
-        add_ref(store, binding_target, "imports", source=binding_node, tail="compress")
+        add_ref(store, binding_target, "imports", source=binding_node)
         add_ref(store, "other", "imports", source="function:user-main")
         return add_ref(store, call_name, ref_kind, source="function:user-main")
 
@@ -224,7 +219,7 @@ class TestImportBinding:
         add_symbol(store, "function:user-main", "main", "00000_user.py")
         binding_node = "import:user-array"
         add_symbol(store, binding_node, "array", "00000_user.py", kind="import", line=9)
-        add_ref(store, "array", "imports", source=binding_node, tail="array")
+        add_ref(store, "array", "imports", source=binding_node)
         ref_id = add_ref(store, "array", "calls", source="function:user-main")
 
         report = resolve(store)
@@ -285,7 +280,7 @@ class TestImportBinding:
         binding_node = "import:user-ghost"
         add_symbol(store, binding_node, "ghost", "00000_user.py", kind="import")
         add_ref(store, "ghost", "imports", source=binding_node)
-        ref_id = add_ref(store, "ghost", "imports", source="function:user-main", tail="ghost")
+        ref_id = add_ref(store, "ghost", "imports", source="function:user-main")
 
         report = resolve(store)
 
@@ -373,7 +368,7 @@ class TestParseArgsFourteenDefs:
             add_ref(store, module_name, "imports", source=f"import:user-{module}")
         for module, node_id in parse_args_in.items():
             add_symbol(store, node_id, "parse_args", module, kind="method", line=1244)
-        return add_ref(store, "parse_args", "calls", source="function:user-main", tail="parse_args")
+        return add_ref(store, "parse_args", "calls", source="function:user-main")
 
     def test_bare_method_call_resolves_via_flat_import_scope(self, store: EventStore) -> None:
         """RED: 14 defs corpus-wide, but the caller imports argparse (flat

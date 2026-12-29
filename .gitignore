@@ -14,3 +14,28 @@ bench/results/*
 !bench/results/ledger-20261026T031852Z.json
 !bench/results/ledger-20261026T185954Z.json
 kernel-rust/target/
+
+# --- Local evidence caches: never committable, must stay readable on disk -----
+# .cache/ is 5.3 GB / ~67k files of downloaded benchmark corpora and nine
+# cloned competitor repositories. Eleven test modules read it at runtime, so it
+# cannot be deleted; nothing in it is source, and one `git add -A` would stage
+# ~68k paths plus nine gitlinks. Ignore it: ignore never touches what is on disk.
+.cache/
+
+# scratch/ is local profiling evidence: 22 SQLite stores, cProfile dumps and
+# one-off probes. Two dirs hold tracked harness scripts; keep those visible so
+# they stay editable, ignore everything else.
+/scratch/*
+!/scratch/sub185/
+!/scratch/sub192-ab/
+# Local stores are never committable anywhere under scratch.
+/scratch/**/*.sqlite3
+
+# Backup / merge / patch debris must never enter history.
+*.bak
+*.orig
+*.rej
+*~
+
+# __pycache__/ above already matches at every depth, i.e. **/__pycache__/.
+# .pytest_cache/ and .ruff_cache/ are listed at the top of this file.

@@ -29,6 +29,7 @@ from pathlib import Path
 
 import pytest
 
+from _graph_views import edge_rows
 from know_your_context.domain import canonical_json
 from know_your_context.resolve.name_matcher import NameMatchReport
 from know_your_context.resolve.resolver import PROVENANCE, BatchReport, ReferenceResolver
@@ -97,12 +98,7 @@ def add_parse_edge(store: EventStore, source: str, target: str, kind: str = "con
 
 def edges(store: EventStore) -> list[tuple[object, ...]]:
     with store.read() as conn:
-        return [
-            tuple(row)
-            for row in conn.execute(
-                "SELECT source, target, kind, line, col, metadata, provenance FROM graph_edges ORDER BY edge_id"
-            )
-        ]
+        return [tuple(row) for row in edge_rows(conn)]
 
 
 def edges_of_kind(store: EventStore, kind: str) -> list[tuple[object, ...]]:
@@ -373,7 +369,11 @@ class TestReexportChains:
         # extend: import:b now points at import:b2, which points at class:W.
         add_symbol(store, "import:b2", "widget", "pkg/b.py", kind="import", line=2)
         with store.transaction() as conn:
-            conn.execute("DELETE FROM graph_edges WHERE source = 'import:b'")
+            # v8 interns edge endpoints: resolve the logical node id via ``nodes``.
+            conn.execute(
+                "DELETE FROM graph_edges "
+                "WHERE source_pk = (SELECT node_pk FROM nodes WHERE node_id = 'import:b')"
+            )
         store.add_graph_edge("import:b", "import:b2", "imports", provenance=PROVENANCE)
         store.add_graph_edge("import:b2", "class:W", "imports", provenance=PROVENANCE)
         run_synthesis(store)

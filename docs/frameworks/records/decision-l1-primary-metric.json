@@ -1,0 +1,43 @@
+{
+  "decision": "Make SWE-bench-Lite file-localization the primary L1 metric, keeping RepoBench as a recorded KALAH secondary",
+  "date": "2026-11-29",
+  "plan": "docs/plans/LEVEL-LOOP-V4.md §5",
+  "good": {
+    "score": 86.0,
+    "items": [
+      "RepoBench measures name lookup: the gold identifier appears verbatim in 484/484 queries (docs/institutional/l1-blocker-research.md §5)",
+      "SWE-bench-Lite localization: gold basename appears in issue text in only 23.0% of cases, path in 16.0% → 77.0% admit no path match, so call/import edges decide",
+      "That is the capability KYC actually has and graphify/codegraph only partly have"
+    ]
+  },
+  "bad": {
+    "score": 28.0,
+    "items": [
+      "Requires 12 repositories at base commits (clone + materialize), real effort and disk",
+      "Gold labels are derived, not hand-annotated for localization; must be declared as derived",
+      "segments.md currently lists SWE-bench-Lite as non-retrieval for the patch task — needs a correction pass, not a silent relabel"
+    ]
+  },
+  "net": 58.0,
+  "reversible": true,
+  "evidence": {
+    "repobench_gold_verbatim": "484/484",
+    "swebench_basename_in_issue": 0.23,
+    "swebench_path_in_issue": 0.16,
+    "swebench_no_path_match": 0.77,
+    "repobench_full_sample_projection": {
+      "paired_available": 15136,
+      "mean_diff": -0.00908,
+      "sd": 0.3725,
+      "z_projected": 3.0,
+      "p_projected": 0.0027,
+      "direction": "against KYC",
+      "status": "PROJECTED from n=484, not measured"
+    }
+  },
+  "consequences": {
+    "repobench": "recorded as KALAH (projected) — not discarded, not re-run for 26h to certify a loss",
+    "artifact_cell": "the ±2% tolerance that flipped MENANG→SETARA is repo-authored; recorded as a self-imposed constraint, not a competitor property",
+    "body_channel": "docstring+signature variant priced at +32,768 B → MRR 0.3600, p_holm 0.93: not adopted"
+  }
+}

@@ -63,12 +63,11 @@ def add_ref(
     source_node_id: str,
     target_name: str,
     kind: str,
-    name_tail: str | None = None,
 ) -> int:
+    """Park a ref; schema v9 derives the tail from (kind, target_name)."""
     return store.insert_unresolved_ref(
         source_node_id=source_node_id,
         target_name=target_name,
         kind=kind,
-        name_tail=name_tail,
         first_seen="2026-10-27T00:00:00+00:00",
     )

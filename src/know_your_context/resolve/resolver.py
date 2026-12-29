@@ -3,7 +3,9 @@
 Strategy cascade per pending ref — codegraph's import-resolver / name-matcher
 pair reduced to three deterministic tiers (RESEARCH-INGESTION §2e):
 
-a. **exact** — ``symbols.name == target_name`` (seeks ``idx_symbols_name``).
+a. **exact** — ``symbols.name == target_name`` (schema v7: seeks
+   ``idx_symbols_lower_name`` via ``lower(name) = lower(?)`` and filters case
+   variants with the exact term; the dieted ``idx_symbols_name`` is gone).
 b. **name_tail** — symbols whose name equals the tail or ends with
    ``.<tail>`` / ``::<tail>`` (qualified-name suffix).
 c. **import_path** — module-based languages only: Python dotted/relative
@@ -69,7 +71,13 @@ from know_your_context.domain import canonical_json
 from know_your_context.graph_model import file_node_id, is_file_node_id
 from know_your_context.ops.switches import load_switches
 from know_your_context.resolve.lang_helpers import LanguageHelper, get_helper
-from know_your_context.store import EventStore, FileRow, SymbolRow, UnresolvedRefRow
+from know_your_context.store import (
+    UNRESOLVED_NAME_TAIL_SQL,
+    EventStore,
+    FileRow,
+    SymbolRow,
+    UnresolvedRefRow,
+)
 
 __all__ = [
     "PROVENANCE",
@@ -614,8 +622,13 @@ class ReferenceResolver:
         like = _escape_like(tail)
         with store.read() as conn:
             rows = conn.execute(
-                "SELECT * FROM symbols WHERE name LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\' "
-                "ORDER BY path, line, col, node_id",
+                "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col "
+                "FROM symbols s "
+                "JOIN nodes n ON s.node_pk = n.node_pk "
+                "JOIN kinds k ON s.kind_id = k.kind_id "
+                "JOIN paths p ON s.path_id = p.path_id "
+                "WHERE s.name LIKE ? ESCAPE '\\' OR s.name LIKE ? ESCAPE '\\' "
+                "ORDER BY p.path, s.line, s.col, n.node_id",
                 (f"%.{like}", f"%::{like}"),
             ).fetchall()
         for row in rows:
@@ -645,30 +658,29 @@ class ReferenceResolver:
         exact = store.get_file(rel)
         if exact is not None:
             return ("hit", exact)
-        # v6 index path (R2): ``path LIKE '%/rel'`` ⟺ ``reverse(path)`` starts
-        # with ``reverse('/' + rel)``; the reversed prefix is a GLOB prefix
-        # against ``lower(path_rev)`` (SQLite lower() folds ASCII only — LIKE's
-        # exact case semantics), which seeks ``idx_files_path_rev``.
-        pattern = _escape_glob(_ascii_lower(("/" + rel)[::-1])) + "*"
+        # v8: ``path_rev`` is dropped; the reversed path is computed at query
+        # time. The suffix match becomes a LIKE on the forward path — a
+        # bounded scan over the (small) files table.
+        suffix = _escape_like("/" + rel)
         with store.read() as conn:
             rows = conn.execute(
-                "SELECT * FROM files WHERE lower(path_rev) GLOB ? ORDER BY path",
-                (pattern,),
+                "SELECT * FROM files WHERE path LIKE ? ESCAPE '\\' ORDER BY path",
+                (f"%{suffix}",),
             ).fetchall()
         if not rows:
             # SUB-184 (A): flat-corpus fallback. A flat ``NNNNN_name.py``
             # layout reverses to ``ema_n_NNNNN``, which the ``'/rel'``-anchored
             # pattern above can never match (the ``NNNNN_`` prefix sits between
-            # the basename and the required slash). Probe the reversed
-            # *basename* instead: files whose path ends with ``name.py``.
+            # the basename and the required slash). Probe the basename instead:
+            # files whose path ends with ``name.py``.
             # Unique basenames (the sha-dedup'd flat corpus) resolve; two or
             # more stay ambiguous — the same fail-safe discipline as the
             # full-path probe. Strictly additive: a corpus the full probe can
             # resolve never reaches it.
-            pattern = _escape_glob(_ascii_lower(PurePosixPath(rel).name[::-1])) + "*"
+            suffix = _escape_like(PurePosixPath(rel).name)
             rows = conn.execute(
-                "SELECT * FROM files WHERE lower(path_rev) GLOB ? ORDER BY path",
-                (pattern,),
+                "SELECT * FROM files WHERE path LIKE ? ESCAPE '\\' ORDER BY path",
+                (f"%{suffix}",),
             ).fetchall()
         if not rows:
             return ("miss", None)
@@ -783,6 +795,49 @@ class ReferenceResolver:
                 return ("ambiguous", len(nodes))
         return ("miss", None)
 
+    def _binding_nodes(
+        self, store: EventStore, source_path: str, language: str, node_id: str, *, cache: _PassCache
+    ) -> tuple[bool, frozenset[str]]:
+        """One import symbol: ``(carries_imports_refs, the nodes they bind to)``.
+
+        An unresolvable/ambiguous ref contributes no candidate; a module ref
+        whose tail is not the target is narrowed to the module's definition.
+        """
+        with store.read() as conn:
+            refs = conn.execute(
+                "SELECT r.target_name, "
+                f"{UNRESOLVED_NAME_TAIL_SQL} AS name_tail FROM unresolved_refs r "
+                "JOIN kinds k ON r.kind_id = k.kind_id "
+                "JOIN nodes n ON r.source_node_pk = n.node_pk "
+                "WHERE k.kind = 'imports' AND n.node_id = ? ORDER BY r.target_name",
+                (node_id,),
+            ).fetchall()
+        nodes: set[str] = set()
+        for row in refs:
+            target = str(row["target_name"])
+            tail = str(row["name_tail"] or "")
+            if language == "python":
+                decision = self._resolve_python_import(store, source_path, target, "imports", cache=cache)
+            else:
+                decision = self._resolve_js_import(store, source_path, target, cache=cache)
+            if decision is None or decision.reason is not None or decision.target_node_id is None:
+                continue
+            node = decision.target_node_id
+            if tail and tail != target and is_file_node_id(node):
+                module_path = self._node_path(store, node)
+                if module_path is None:
+                    continue
+                status, payload = self._symbol_in_file(store, module_path, tail, cache=cache)
+                if status == "ambiguous":
+                    # The bound module defines ``tail`` 2+ times — a real
+                    # tie, this binding contributes no decisive candidate.
+                    continue
+                if status == "hit":
+                    assert isinstance(payload, SymbolRow)
+                    node = payload.node_id
+            nodes.add(node)
+        return (bool(refs), frozenset(nodes))
+
     def _binding_state(
         self, store: EventStore, source_path: str, language: str, name: str, *, cache: _PassCache
     ) -> tuple[tuple[bool, frozenset[str]], ...]:
@@ -799,45 +854,19 @@ class ReferenceResolver:
         # bindings — never materialise the file's whole symbol list.
         with store.read() as conn:
             rows = conn.execute(
-                "SELECT * FROM symbols WHERE path = ? AND kind = 'import' AND name = ? "
-                "ORDER BY line, col, node_id",
+                "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col "
+                "FROM symbols s "
+                "JOIN nodes n ON s.node_pk = n.node_pk "
+                "JOIN kinds k ON s.kind_id = k.kind_id "
+                "JOIN paths p ON s.path_id = p.path_id "
+                "WHERE p.path = ? AND k.kind = 'import' AND s.name = ? "
+                "ORDER BY s.line, s.col, n.node_id",
                 (source_path, name),
             ).fetchall()
-        bindings = [_symbol_row(row) for row in rows]
-        states: list[tuple[bool, frozenset[str]]] = []
-        for symbol in bindings:
-            with store.read() as conn:
-                rows = conn.execute(
-                    "SELECT target_name, name_tail FROM unresolved_refs "
-                    "WHERE kind = 'imports' AND source_node_id = ? ORDER BY target_name",
-                    (symbol.node_id,),
-                ).fetchall()
-            nodes: set[str] = set()
-            for row in rows:
-                target = str(row["target_name"])
-                tail = str(row["name_tail"] or "")
-                if language == "python":
-                    decision = self._resolve_python_import(store, source_path, target, "imports", cache=cache)
-                else:
-                    decision = self._resolve_js_import(store, source_path, target, cache=cache)
-                if decision is None or decision.reason is not None or decision.target_node_id is None:
-                    continue
-                node = decision.target_node_id
-                if tail and tail != target and is_file_node_id(node):
-                    module_path = self._node_path(store, node)
-                    if module_path is None:
-                        continue
-                    status, payload = self._symbol_in_file(store, module_path, tail, cache=cache)
-                    if status == "ambiguous":
-                        # The bound module defines ``tail`` 2+ times — a real
-                        # tie, this binding contributes no decisive candidate.
-                        continue
-                    if status == "hit":
-                        assert isinstance(payload, SymbolRow)
-                        node = payload.node_id
-                nodes.add(node)
-            states.append((bool(rows), frozenset(nodes)))
-        result = tuple(states)
+        result = tuple(
+            self._binding_nodes(store, source_path, language, _symbol_row(row).node_id, cache=cache)
+            for row in rows
+        )
         cache.binding_state[key] = result
         return result
 
@@ -851,8 +880,13 @@ class ReferenceResolver:
         if cache is not None and name in cache.name_def_counts:
             return cache.name_def_counts[name]
         with store.read() as conn:
+            # Schema v8: joins kinds for the kind <> 'import' predicate.
             row = conn.execute(
-                "SELECT COUNT(*) AS n FROM symbols WHERE name = ? AND kind <> 'import'", (name,)
+                "SELECT COUNT(*) AS n FROM symbols s "
+                "JOIN kinds k ON s.kind_id = k.kind_id "
+                "WHERE lower(s.name) = lower(?) AND s.name = ? "
+                "AND k.kind <> 'import'",
+                (name, name),
             ).fetchone()
         total = 0 if row is None else int(row["n"])
         if cache is not None:
@@ -891,6 +925,11 @@ class ReferenceResolver:
         inflated an import-heavy file to "ambiguous" and minted 19,632 edges
         to non-definitions on L4. The predicate is the same in the count and
         the fetch so a verdict can never disagree with itself.
+
+        Schema v8: ``idx_symbols_name`` was dropped in the index diet, so the
+        exact-name predicate is written ``lower(name) = lower(?) AND name = ?``
+        — it seeks ``idx_symbols_lower_name`` and filters case variants.
+        The path/kind columns are interned; the query joins paths/kinds.
         """
         total = 0
         first: SymbolRow | None = None
@@ -899,9 +938,12 @@ class ReferenceResolver:
             placeholders = ", ".join("?" for _ in chunk)
             with store.read() as conn:
                 row = conn.execute(
-                    f"SELECT COUNT(*) AS n FROM symbols WHERE name = ? AND kind <> 'import' "
-                    f"AND path IN ({placeholders})",
-                    (name, *chunk),
+                    f"SELECT COUNT(*) AS n FROM symbols s "
+                    f"JOIN kinds k ON s.kind_id = k.kind_id "
+                    f"JOIN paths p ON s.path_id = p.path_id "
+                    f"WHERE lower(s.name) = lower(?) AND s.name = ? "
+                    f"AND k.kind <> 'import' AND p.path IN ({placeholders})",
+                    (name, name, *chunk),
                 ).fetchone()
                 total += 0 if row is None else int(row["n"])
                 if total > 1:
@@ -909,9 +951,15 @@ class ReferenceResolver:
                 if total == 1 and first is None:
                     # Fetch only the single decisive row (never the candidate set).
                     hit = conn.execute(
-                        f"SELECT * FROM symbols WHERE name = ? AND kind <> 'import' AND path IN ({placeholders}) "
-                        "ORDER BY path, line, col, node_id LIMIT 1",
-                        (name, *chunk),
+                        f"SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col "
+                        f"FROM symbols s "
+                        f"JOIN nodes n ON s.node_pk = n.node_pk "
+                        f"JOIN kinds k ON s.kind_id = k.kind_id "
+                        f"JOIN paths p ON s.path_id = p.path_id "
+                        f"WHERE lower(s.name) = lower(?) AND s.name = ? "
+                        f"AND k.kind <> 'import' AND p.path IN ({placeholders}) "
+                        "ORDER BY p.path, s.line, s.col, n.node_id LIMIT 1",
+                        (name, name, *chunk),
                     ).fetchone()
                     if hit is not None:
                         first = _symbol_row(hit)
@@ -926,14 +974,19 @@ class ReferenceResolver:
 
         Same count-first discipline as the path-scoped lookup, with the same
         ``kind <> 'import'`` predicate, over the whole ``symbols`` table. Both
-        queries hit ``idx_symbols_name``; the decisive row is fetched only
-        when the count is exactly one.
+        queries hit ``idx_symbols_lower_name`` (schema v8: the dieted
+        ``idx_symbols_name`` is gone; the exact term filters case variants);
+        the decisive row is fetched only when the count is exactly one.
         """
         if cache is not None and name in cache.global_defs:
             return cache.global_defs[name]
         with store.read() as conn:
             row = conn.execute(
-                "SELECT COUNT(*) AS n FROM symbols WHERE name = ? AND kind <> 'import'", (name,)
+                "SELECT COUNT(*) AS n FROM symbols s "
+                "JOIN kinds k ON s.kind_id = k.kind_id "
+                "WHERE lower(s.name) = lower(?) AND s.name = ? "
+                "AND k.kind <> 'import'",
+                (name, name),
             ).fetchone()
             total = 0 if row is None else int(row["n"])
             if total == 0:
@@ -942,9 +995,14 @@ class ReferenceResolver:
                 result = ("ambiguous", total)
             else:
                 hit = conn.execute(
-                    "SELECT * FROM symbols WHERE name = ? AND kind <> 'import' "
-                    "ORDER BY path, line, col, node_id LIMIT 1",
-                    (name,),
+                    "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col "
+                    "FROM symbols s "
+                    "JOIN nodes n ON s.node_pk = n.node_pk "
+                    "JOIN kinds k ON s.kind_id = k.kind_id "
+                    "JOIN paths p ON s.path_id = p.path_id "
+                    "WHERE lower(s.name) = lower(?) AND s.name = ? AND k.kind <> 'import' "
+                    "ORDER BY p.path, s.line, s.col, n.node_id LIMIT 1",
+                    (name, name),
                 ).fetchone()
                 result = ("hit", _symbol_row(hit)) if hit is not None else ("miss", None)
         if cache is not None:
@@ -963,9 +1021,13 @@ class ReferenceResolver:
             return cached
         with store.read() as conn:
             rows = conn.execute(
-                "SELECT DISTINCT target_name FROM unresolved_refs "
-                "WHERE kind = 'imports' AND (source_node_id = ? OR source_node_id IN "
-                "(SELECT node_id FROM symbols WHERE path = ?)) ORDER BY target_name",
+                "SELECT DISTINCT r.target_name FROM unresolved_refs r "
+                "JOIN kinds k ON r.kind_id = k.kind_id "
+                "JOIN nodes n ON r.source_node_pk = n.node_pk "
+                "WHERE k.kind = 'imports' AND (n.node_id = ? OR n.node_id IN "
+                "(SELECT n2.node_id FROM symbols s JOIN nodes n2 ON s.node_pk = n2.node_pk "
+                "JOIN paths p ON s.path_id = p.path_id WHERE p.path = ?)) "
+                "ORDER BY r.target_name",
                 (f"file:{source_path}", source_path),
             ).fetchall()
         targets = tuple(str(row["target_name"]) for row in rows)

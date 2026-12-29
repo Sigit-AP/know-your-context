@@ -83,10 +83,11 @@ from know_your_context.graph_model import (
     make_node_id,
     propose_primary_splits,
 )
-from know_your_context.store import EventStore, symbol_name_tail
+from know_your_context.store import UNRESOLVED_REF_SELECT, EventStore
 
 __all__ = [
     "DEFAULT_MAX_FILE_BYTES",
+    "DEFAULT_MAX_REFS",
     "EXTRACTION_VERSION_FALLBACK",
     "ExtractorUnavailableError",
     "FileReport",
@@ -96,6 +97,7 @@ __all__ = [
     "IngestionError",
     "IngestionPipeline",
     "IngestionReport",
+    "MAX_REFS_CEILING",
     "PathNotFoundError",
     "PathNotReadableError",
     "PathOutsideRootError",
@@ -103,6 +105,7 @@ __all__ = [
     "canonical_ingestion_dump",
     "detect_language",
     "is_generated_hint",
+    "refs_budget_for",
 ]
 
 #: Used in the audit event when the extractor module has not landed yet and a
@@ -195,6 +198,180 @@ except ImportError:  # pragma: no cover - exercised only before SUB-90 lands
 
 
 # --------------------------------------------------------------------- errors
+
+
+def _intern_path(conn: sqlite3.Connection, path: str) -> int:
+    """Return the path_id for *path*, inserting it if absent."""
+    row = conn.execute("SELECT path_id FROM paths WHERE path = ?", (path,)).fetchone()
+    if row is not None:
+        return int(row[0])
+    cursor = conn.execute("INSERT INTO paths (path) VALUES (?)", (path,))
+    new_id = cursor.lastrowid
+    assert new_id is not None  # AUTOINCREMENT table: SQLite always assigns one
+    return int(new_id)
+
+
+def _intern_node(conn: sqlite3.Connection, node_id: str) -> int:
+    """Return the node_pk for *node_id*, inserting it if absent."""
+    row = conn.execute("SELECT node_pk FROM nodes WHERE node_id = ?", (node_id,)).fetchone()
+    if row is not None:
+        return int(row[0])
+    cursor = conn.execute("INSERT INTO nodes (node_id) VALUES (?)", (node_id,))
+    new_id = cursor.lastrowid
+    assert new_id is not None  # AUTOINCREMENT table: SQLite always assigns one
+    return int(new_id)
+
+
+def _intern_kind(conn: sqlite3.Connection, kind: str) -> int:
+    """Return the kind_id for *kind*, inserting it if absent."""
+    row = conn.execute("SELECT kind_id FROM kinds WHERE kind = ?", (kind,)).fetchone()
+    if row is not None:
+        return int(row[0])
+    cursor = conn.execute("INSERT INTO kinds (kind) VALUES (?)", (kind,))
+    new_id = cursor.lastrowid
+    assert new_id is not None  # AUTOINCREMENT table: SQLite always assigns one
+    return int(new_id)
+
+
+def _intern_first_seen(conn: sqlite3.Connection, seen: str) -> int:
+    """Return the first_seen_id for the provenance marker *seen* (schema v9)."""
+    row = conn.execute("SELECT first_seen_id FROM first_seen WHERE seen = ?", (seen,)).fetchone()
+    if row is not None:
+        return int(row[0])
+    cursor = conn.execute("INSERT INTO first_seen (seen) VALUES (?)", (seen,))
+    new_id = cursor.lastrowid
+    assert new_id is not None  # AUTOINCREMENT table: SQLite always assigns one
+    return int(new_id)
+
+
+def _intern_batch(
+    conn: sqlite3.Connection,
+    *,
+    node_ids: set[str],
+    kinds: set[str],
+    paths: set[str],
+    cached: _InternCache | None = None,
+) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
+    """Intern the distinct values of one file batch.
+
+    ``cached`` carries the maps across batches within one run.  Without it every
+    batch re-read the whole ``nodes`` / ``paths`` table to build its map: on a
+    3,404-file tree that is O(files × table) — the dominant cost measured by
+    ``py-spy`` on a django-scale ingest (``EventStore._intern_node`` 11.7 % self
+    time, ``_intern_batch`` 7.4 % across two frames).  With ``cached`` each
+    statement runs at most once per run and only genuinely new keys are inserted.
+    """
+    if cached is None:
+        cached = _InternCache()
+    return cached.intern(conn, node_ids=node_ids, kinds=kinds, paths=paths)
+
+
+class _InternCache:
+    """Run-scoped ``node_id``/``kind``/``path`` → pk maps.
+
+    Determinism is preserved: missing values are still inserted **sorted**, so
+    the pk assignment order does not depend on ``PYTHONHASHSEED`` (see the
+    artifact-stability note in ``_intern_batch``'s history).
+    """
+
+    def __init__(self) -> None:
+        self.nodes: dict[str, int] = {}
+        self.kinds: dict[str, int] = {}
+        self.paths: dict[str, int] = {}
+        self._nodes_loaded = False
+        self._kinds_loaded = False
+        self._paths_loaded = False
+
+    def intern(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        node_ids: set[str],
+        kinds: set[str],
+        paths: set[str],
+    ) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
+        if not self._nodes_loaded:
+            self.nodes = {row[1]: row[0] for row in conn.execute("SELECT node_pk, node_id FROM nodes")}
+            self._nodes_loaded = True
+        new_nodes = sorted(nid for nid in node_ids if nid not in self.nodes)
+        if new_nodes:
+            conn.executemany("INSERT INTO nodes (node_id) VALUES (?)", [(nid,) for nid in new_nodes])
+            # Read back only what was just added instead of the whole table.
+            marks = ",".join("?" * len(new_nodes))
+            for pk, nid in conn.execute(
+                f"SELECT node_pk, node_id FROM nodes WHERE node_id IN ({marks})",  # nosec B608 -- marks are generated placeholders
+                tuple(new_nodes),
+            ):
+                self.nodes[nid] = pk
+
+        if not self._kinds_loaded:
+            self.kinds = {row[1]: row[0] for row in conn.execute("SELECT kind_id, kind FROM kinds")}
+            self._kinds_loaded = True
+        new_kinds = sorted(k for k in kinds if k not in self.kinds)
+        if new_kinds:
+            conn.executemany("INSERT INTO kinds (kind) VALUES (?)", [(k,) for k in new_kinds])
+            marks = ",".join("?" * len(new_kinds))
+            for kid, k in conn.execute(
+                f"SELECT kind_id, kind FROM kinds WHERE kind IN ({marks})",  # nosec B608 -- marks are placeholders
+                tuple(new_kinds),
+            ):
+                self.kinds[k] = kid
+
+        if not self._paths_loaded:
+            self.paths = {row[1]: row[0] for row in conn.execute("SELECT path_id, path FROM paths")}
+            self._paths_loaded = True
+        new_paths = sorted(p for p in paths if p not in self.paths)
+        if new_paths:
+            conn.executemany("INSERT INTO paths (path) VALUES (?)", [(p,) for p in new_paths])
+            marks = ",".join("?" * len(new_paths))
+            for pid, p in conn.execute(
+                f"SELECT path_id, path FROM paths WHERE path IN ({marks})",  # nosec B608 -- marks are placeholders
+                tuple(new_paths),
+            ):
+                self.paths[p] = pid
+
+        return dict(self.nodes), dict(self.kinds), dict(self.paths)
+
+
+def _batch_intern_keys(
+    relpath: str,
+    nodes: list[dict[str, Any]],
+    edges: list[dict[str, Any]],
+    refs: list[dict[str, Any]],
+) -> tuple[set[str], set[str], set[str]]:
+    """The distinct ``(node_ids, kinds, paths)`` one file batch must intern."""
+    node_ids: set[str] = set()
+    kinds: set[str] = set()
+    paths: set[str] = {relpath}
+    for node in nodes:
+        node_ids.add(str(node["node_id"]))
+        kinds.add(str(node["kind"]))
+    for edge in edges:
+        node_ids.add(str(edge["source"]))
+        node_ids.add(str(edge["target"]))
+        kinds.add(str(edge["kind"]))
+    for ref in refs:
+        node_ids.add(str(ref["source_node_id"]))
+        kinds.add(str(ref["kind"]))
+    return node_ids, kinds, paths
+
+
+def _edge_rows(
+    edges: list[dict[str, Any]], node_map: dict[str, int], kind_map: dict[str, int]
+) -> list[tuple[int, int, int, Any, Any, Any, str]]:
+    """``graph_edges`` tuples with the batch-interned source/target/kind ids."""
+    return [
+        (
+            node_map[str(edge["source"])],
+            node_map[str(edge["target"])],
+            kind_map[str(edge["kind"])],
+            edge["line"],
+            edge["col"],
+            edge["metadata"],
+            "ingestion",
+        )
+        for edge in edges
+    ]
 
 
 class IngestionError(RuntimeError):
@@ -336,6 +513,61 @@ def is_generated_hint(relpath: str, content: bytes) -> bool:
 
 # -------------------------------------------------------------------- budget
 
+#: The refs budget floor.  This was the whole of the old ``max_refs`` default:
+#: one unresolved ref per file at the maximum walk of 65,536 files.
+DEFAULT_MAX_REFS = 65536
+
+#: Walked bytes that buy one unresolved ref.  Measured on the fair-share L2
+#: corpus (1,000 files, 10.2 MB): 47,474 refs, i.e. one ref per ~215 B.  64 B
+#: leaves 3.4x headroom over that density, so a legitimate corpus is admitted
+#: while a pathological one (dense reference spam) is not.
+REFS_BYTES_PER_REF = 64
+
+#: Hard ceiling for a derived refs budget.  Above this the allowance stops
+#: growing with the input, so no input can buy an unbounded number of rows:
+#: the guard is bounded, not removed.  2 Mi refs is the largest value this
+#: product has been exercised at (2,000,000 in the L2 ingest B run).
+MAX_REFS_CEILING = 2_097_152
+
+
+def refs_budget_for(total_bytes: int) -> int:
+    """Fail-closed refs allowance for a walk of *total_bytes* input bytes.
+
+    Below ~4 MiB the historical 65,536 floor applies unchanged; above it the
+    allowance grows at one ref per :data:`REFS_BYTES_PER_REF` bytes and stops at
+    :data:`MAX_REFS_CEILING`.  Callers that need an exact cap pass
+    ``IngestionBudget(max_refs=N)`` instead.
+    """
+    return min(MAX_REFS_CEILING, max(DEFAULT_MAX_REFS, total_bytes // REFS_BYTES_PER_REF))
+
+
+#: Walked bytes that buy one node.  Measured density across the corpora this
+#: product has been run on: L1 100 files / 1.3 MB / 2,652 nodes (1 per 493 B),
+#: L3 5,000 files / 193 MB / 140,819 nodes (1 per 1,372 B), and a django-scale
+#: tree 910 files / 65,576 nodes.  128 B leaves >3x headroom over the densest
+#: observed corpus while still failing a pathological input.
+NODES_BYTES_PER_NODE = 128
+
+#: Hard ceiling for a derived node budget: the allowance stops growing with the
+#: input, so no input can buy an unbounded number of rows.  Bounded, not removed.
+MAX_NODES_CEILING = 4_194_304
+
+
+def nodes_budget_for(total_bytes: int) -> int:
+    """Fail-closed node allowance for a walk of *total_bytes* input bytes.
+
+    The historical 65,536 constant was the defect: a 910-file django tree needs
+    65,576 nodes and was refused by 40.  Like the refs allowance, this one scales
+    with what was actually walked and stops at a ceiling; an explicit
+    ``IngestionBudget(max_nodes=N)`` still wins.
+    """
+    return min(MAX_NODES_CEILING, max(65536, total_bytes // NODES_BYTES_PER_NODE))
+
+
+def edges_budget_for(total_bytes: int) -> int:
+    """Fail-closed edge allowance: edges run ~2x nodes on every corpus measured."""
+    return min(2 * MAX_NODES_CEILING, max(131072, 2 * nodes_budget_for(total_bytes)))
+
 
 @dataclass(frozen=True)
 class IngestionBudget:
@@ -344,21 +576,30 @@ class IngestionBudget:
     ``max_files`` bounds the walk (contract range [1, 65536]); the others
     cap the totals written to the v3 tables — exceeding any of them fails
     the invocation typed with :class:`IngestionBudgetError`.
+
+    ``max_refs`` additionally accepts ``0`` = derive the allowance from the
+    bytes actually walked (:func:`refs_budget_for`).  That is the default: a
+    fixed refs number for every input was the defect, because the refs a
+    corpus parks scale with its size, not with a constant.
     """
 
     max_files: int = 65536
-    max_nodes: int = 65536
-    max_edges: int = 131072
-    max_refs: int = 65536
+    max_nodes: int = 0
+    max_edges: int = 0
+    max_refs: int = 0
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES
 
     def __post_init__(self) -> None:
         if isinstance(self.max_files, bool) or not isinstance(self.max_files, int) or not 1 <= self.max_files <= 65536:
             raise ValueError(f"max_files must be an int in [1, 65536], got {self.max_files!r}")
-        for name in ("max_nodes", "max_edges", "max_refs", "max_file_bytes"):
+        for name in ("max_nodes", "max_edges"):
             value = getattr(self, name)
-            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-                raise ValueError(f"{name} must be an int >= 1, got {value!r}")
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be an int >= 0 (0 = derive from the walk), got {value!r}")
+        if isinstance(self.max_file_bytes, bool) or not isinstance(self.max_file_bytes, int) or self.max_file_bytes < 1:
+            raise ValueError(f"max_file_bytes must be an int >= 1, got {self.max_file_bytes!r}")
+        if isinstance(self.max_refs, bool) or not isinstance(self.max_refs, int) or self.max_refs < 0:
+            raise ValueError(f"max_refs must be an int >= 0 (0 = derive from the walk), got {self.max_refs!r}")
 
 
 # -------------------------------------------------------------------- report
@@ -520,9 +761,16 @@ class _RunState:
     guards: list[str]
     seen: set[str]
     introduced_tails: set[str]
-    proposals_nodes: list[GraphNode]
-    proposals_edges: list[GraphEdge]
+    proposals_nodes: list[dict[str, Any]]
+    proposals_edges: list[dict[str, Any]]
     reports: list[FileReport]
+    #: Resolved refs allowance for this walk: the explicit ``max_refs`` or the
+    #: allowance derived from the bytes actually selected.
+    refs_cap: int = DEFAULT_MAX_REFS
+    #: Resolved node/edge allowances, same rule: explicit value or derived from
+    #: the walked bytes.  0 never survives resolution.
+    nodes_cap: int = 65536
+    edges_cap: int = 131072
 
 
 def _new_run_state(incremental: bool) -> _RunState:
@@ -662,6 +910,14 @@ class IngestionPipeline:
         # immediately and the post-commit auto-review below replaces any
         # human gate. ``manual_gates=True`` restores the legacy behavior.
         self._manual_gates = manual_gates if manual_gates is not None else manual_gates_enabled()
+        # Resolved per walk in ``_run`` from the bytes actually selected.  The
+        # defaults mirror the historical constants so a caller that never
+        # resolves still gets fail-closed behaviour.
+        self._resolved_nodes_cap: int = 65536
+        self._resolved_edges_cap: int = 131072
+        # Per-inventory intern maps; re-created at the start of every ``_run``
+        # so a reused pipeline instance never serves stale pks.
+        self._intern_cache = _InternCache()
 
     # ------------------------------------------------------------ public API
 
@@ -774,6 +1030,26 @@ class IngestionPipeline:
         state.stats["scanned"] = len(selected)
 
         terminal, work = self._run_phase_a(selected, root, extraction_version=extraction_version, state=state)
+        # A fixed cap was the defect: nodes, edges and refs a corpus carries all
+        # scale with its size, not with a constant.  Resolve every allowance from
+        # the bytes this walk selected (0 = derive); an explicit cap is honored
+        # verbatim.  A 910-file django tree needs 65,576 nodes and was refused by
+        # 40 under the old constant.
+        walked = sum(item.size for item in work.values())
+        if self._budget.max_refs == 0:
+            state.refs_cap = refs_budget_for(walked)
+        else:
+            state.refs_cap = self._budget.max_refs
+        state.nodes_cap = (
+            nodes_budget_for(walked) if self._budget.max_nodes == 0 else self._budget.max_nodes
+        )
+        state.edges_cap = (
+            edges_budget_for(walked) if self._budget.max_edges == 0 else self._budget.max_edges
+        )
+        self._resolved_nodes_cap = state.nodes_cap
+        self._resolved_edges_cap = state.edges_cap
+        # Fresh maps per inventory, the same way refs_cap is resolved per walk.
+        self._intern_cache = _InternCache()
         analyzed = self._analyze_stream(work, extractor=extractor, workers=workers, serial=serial_extraction)
         self._run_phase_c(selected, terminal, work, analyzed, state=state, commit_batch=commit_batch)
         if is_dir:
@@ -890,6 +1166,7 @@ class IngestionPipeline:
                     pending=pending,
                     flush=_flush,
                     flush_when=commit_batch,
+                    refs_cap=state.refs_cap,
                 )
             )
         _flush()
@@ -900,10 +1177,29 @@ class IngestionPipeline:
         A changed/landed file can now bind refs that previously failed
         (codegraph #1240); the resolve pass re-binds them. Deterministic:
         tails sorted, store queries ordered.
+
+        W-A-fix: one ``failed_unresolved_refs()`` scan grouped by
+        ``name_tail`` in Python instead of one ``name_tail = ?`` probe per
+        introduced name. Schema v7 dropped ``idx_unresolved_failed_tail``, so
+        each probe was a full scan of ``unresolved_refs`` — 2,434 scans on the
+        L1 corpus, 0.46–0.59 s of the run4 ingest_wall_s regression
+        (``scratch/w-a-fix/phase_timings.json``). The batched scan returns
+        rows ``ORDER BY name_tail, ref_id``, so grouping preserves the exact
+        per-tail ``ref_id`` retry order of the probes.
         """
+        if not state.introduced_tails:
+            return
+        by_tail: dict[str, list[int]] = {}
+        for failed_ref in self._store.failed_unresolved_refs():
+            by_tail.setdefault(failed_ref.name_tail, []).append(failed_ref.ref_id)
+        # One transaction for the whole sweep.  The per-ref ``retry_failed_ref``
+        # loop committed once per ref; on a repo-scale tree that is thousands of
+        # commits for one logical step and made ingest scale with corpus size.
+        batch: list[int] = []
         for tail in sorted(state.introduced_tails):
-            for failed_ref in self._store.failed_unresolved_refs(name_tail=tail):
-                self._store.retry_failed_ref(failed_ref.ref_id)
+            batch.extend(by_tail.get(tail, ()))
+        if batch:
+            self._store.retry_failed_refs(batch)
 
     def _run_resolution(self, resolve: bool) -> tuple[Mapping[str, int] | None, str]:
         """Run the SUB-88 resolve pass; ``unavailable`` instead of a crash."""
@@ -1146,11 +1442,12 @@ class IngestionPipeline:
         totals: dict[str, int],
         digest: Any,
         introduced_tails: set[str] | None,
-        proposals_nodes: list[GraphNode],
-        proposals_edges: list[GraphEdge],
+        proposals_nodes: list[dict[str, Any]],
+        proposals_edges: list[dict[str, Any]],
         pending: list[Any],
         flush: Any,
         flush_when: int,
+        refs_cap: int,
     ) -> FileReport:
         """Phase C: digest token, budget gate and queued store write (canonical).
 
@@ -1158,7 +1455,7 @@ class IngestionPipeline:
         (disk profile) inside ONE transaction; ``flush_when == 1`` is the
         historical per-file transaction. A budget stop flushes every
         completed file BEFORE raising, preserving "rows before the boundary
-        stay committed" exactly.
+        stay committed" exactly.  ``refs_cap`` is the resolved refs allowance.
         """
         relpath = item.relpath
         if outcome.failure_code == "PATH_NOT_READABLE":
@@ -1181,7 +1478,6 @@ class IngestionPipeline:
             )
 
         extraction = outcome.extraction
-        assert outcome.sha256 is not None
         tracked = self._store.get_file(relpath) if incremental else None
         if (
             tracked is not None
@@ -1212,7 +1508,7 @@ class IngestionPipeline:
         file_id = file_node_id(relpath)
         nodes = [node for node in nodes_all if node["node_id"] != file_id]
         try:
-            self._check_budget(totals, nodes=len(nodes) + 1, edges=len(edges), refs=len(refs))
+            self._check_budget(totals, nodes=len(nodes) + 1, edges=len(edges), refs=len(refs), refs_cap=refs_cap)
         except IngestionBudgetError:
             flush()  # every completed file before the boundary stays committed
             raise
@@ -1260,11 +1556,13 @@ class IngestionPipeline:
             size=item.size,
         )
 
-    def _check_budget(self, totals: Mapping[str, int], *, nodes: int, edges: int, refs: int) -> None:
+    def _check_budget(
+        self, totals: Mapping[str, int], *, nodes: int, edges: int, refs: int, refs_cap: int
+    ) -> None:
         candidates = (
-            ("nodes", totals["nodes"] + nodes, self._budget.max_nodes),
-            ("edges", totals["edges"] + edges, self._budget.max_edges),
-            ("refs", totals["refs_parked"] + refs, self._budget.max_refs),
+            ("nodes", totals["nodes"] + nodes, self._resolved_nodes_cap),
+            ("edges", totals["edges"] + edges, self._resolved_edges_cap),
+            ("refs", totals["refs_parked"] + refs, refs_cap),
         )
         for name, projected, cap in candidates:
             if projected > cap:
@@ -1282,24 +1580,39 @@ class IngestionPipeline:
     # mid-batch is re-ingested on the next run.
 
     @staticmethod
-    def _write_symbol_rows(conn: sqlite3.Connection, *, relpath: str, nodes: list[dict[str, Any]]) -> None:
-        """The symbols batch (v6: maintains the materialized ``name_tail``)."""
+    def _write_symbol_rows(
+        conn: sqlite3.Connection,
+        *,
+        relpath: str,
+        nodes: list[dict[str, Any]],
+        node_map: dict[str, int],
+        kind_map: dict[str, int],
+        path_map: dict[str, int],
+    ) -> None:
+        """The symbols batch (v8: interns path/kind, no stored name_tail).
+
+        Uses the batch-interned maps from :func:`_intern_batch` — one bulk
+        lookup per file instead of one SELECT+INSERT per symbol (measured
+        ~2 s of the L1 ingest wall).
+        """
+        path_id = path_map[relpath]
         for node in nodes:
+            kind = str(node["kind"])
+            node_pk = node_map[node["node_id"]]
             col = node["col"]
             conn.execute(
-                "INSERT INTO symbols (node_id, name, kind, path, line, col, name_tail) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT (node_id) DO UPDATE SET "
-                "name = excluded.name, kind = excluded.kind, path = excluded.path, "
-                "line = excluded.line, col = excluded.col, name_tail = excluded.name_tail",
+                "INSERT INTO symbols (node_pk, name, kind_id, path_id, line, col) "
+                "VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (node_pk) DO UPDATE SET "
+                "name = excluded.name, kind_id = excluded.kind_id, path_id = excluded.path_id, "
+                "line = excluded.line, col = excluded.col",
                 (
-                    node["node_id"],
+                    node_pk,
                     node["name"],
-                    node["kind"],
-                    relpath,
+                    kind_map[kind],
+                    path_id,
                     node["line"],
                     -1 if col is None else int(col),
-                    symbol_name_tail(str(node["name"])),
                 ),
             )
 
@@ -1318,36 +1631,48 @@ class IngestionPipeline:
         generated: bool,
         extraction_version: int,
     ) -> None:
-        self._write_symbol_rows(conn, relpath=relpath, nodes=nodes)
-        for edge in edges:
-            conn.execute(
-                "INSERT OR IGNORE INTO graph_edges (source, target, kind, line, col, metadata, provenance) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    edge["source"],
-                    edge["target"],
-                    edge["kind"],
-                    edge["line"],
-                    edge["col"],
-                    edge["metadata"],
-                    "ingestion",
-                ),
-            )
+        # Batch-intern every distinct node_id/kind/path in this file batch
+        # before any row is written: the per-row SELECT-then-INSERT pattern
+        # cost ~2 s on the L1 corpus (2 607 symbols + 2 750 edges → ~10 000
+        # interning calls); the batch map build is ~270× faster (measured:
+        # 2.3 s → 0.008 s).
+        node_ids, kinds, paths = _batch_intern_keys(relpath, nodes, edges, refs)
+        node_map, kind_map, path_map = _intern_batch(
+            conn, node_ids=node_ids, kinds=kinds, paths=paths, cached=self._intern_cache
+        )
+
+        self._write_symbol_rows(
+            conn,
+            relpath=relpath,
+            nodes=nodes,
+            node_map=node_map,
+            kind_map=kind_map,
+            path_map=path_map,
+        )
+        # Schema v8 + W-D: dedup via the store's set-based temp-table probe
+        # (the unique ``idx_graph_edges_identity`` was dropped in the index
+        # diet; the per-row WHERE NOT EXISTS probe cost +28.9% ingest wall on
+        # L1 — one INSERT ... SELECT per batch instead).
+        EventStore._insert_edges_batch(conn, _edge_rows(edges, node_map, kind_map))
+        # Schema v9: the provenance marker is interned once per batch (every
+        # ref of one file shares it) and the retry tail is no longer stored.
+        first_seen_id = _intern_first_seen(conn, f"ingest:{sha256[:16]}")
         for ref in refs:
+            source_node_pk = node_map[ref["source_node_id"]]
+            kind_id = kind_map[ref["kind"]]
             conn.execute(
-                "INSERT INTO unresolved_refs (source_node_id, target_name, name_tail, kind, status, "
-                "first_seen, attempts) "
-                "VALUES (?, ?, ?, ?, 'pending', ?, 0)",
-                (ref["source_node_id"], ref["target_name"], ref["name_tail"], ref["kind"], f"ingest:{sha256[:16]}"),
+                "INSERT INTO unresolved_refs (source_node_pk, target_name, kind_id, status, "
+                "first_seen_id, attempts) VALUES (?, ?, ?, 'pending', ?, 0)",
+                (source_node_pk, ref["target_name"], kind_id, first_seen_id),
             )
         conn.execute(
-            "INSERT INTO files (path, sha256, size, mtime, language, generated_hint, extraction_version, path_rev) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "INSERT INTO files (path, sha256, size, mtime, language, generated_hint, extraction_version) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT (path) DO UPDATE SET "
             "sha256 = excluded.sha256, size = excluded.size, mtime = excluded.mtime, "
             "language = excluded.language, generated_hint = excluded.generated_hint, "
-            "extraction_version = excluded.extraction_version, path_rev = excluded.path_rev",
-            (relpath, sha256, size, mtime, language, int(generated), extraction_version, relpath[::-1]),
+            "extraction_version = excluded.extraction_version",
+            (relpath, sha256, size, mtime, language, int(generated), extraction_version),
         )
 
     def _cascade_file(self, conn: sqlite3.Connection, relpath: str) -> None:
@@ -1359,37 +1684,56 @@ class IngestionPipeline:
         """
         file_id = file_node_id(relpath)
         symbol_rows = conn.execute(
-            "SELECT node_id, name FROM symbols WHERE path = ? ORDER BY node_id", (relpath,)
+            "SELECT n.node_id, s.name FROM symbols s "
+            "JOIN nodes n ON s.node_pk = n.node_pk "
+            "JOIN paths p ON s.path_id = p.path_id WHERE p.path = ? ORDER BY n.node_id",
+            (relpath,),
         ).fetchall()
         old_nodes = [file_id] + [str(row["node_id"]) for row in symbol_rows]
         names = {str(row["node_id"]): str(row["name"]) for row in symbol_rows}
         names[file_id] = relpath
-        placeholders = ", ".join("?" for _ in old_nodes)
+        # Intern all old nodes to get their pks
+        old_pks = []
+        for nid in old_nodes:
+            row = conn.execute("SELECT node_pk FROM nodes WHERE node_id = ?", (nid,)).fetchone()
+            if row is not None:
+                old_pks.append(int(row["node_pk"]))
+        if not old_pks:
+            return
+        placeholders = ", ".join("?" for _ in old_pks)
         incoming = conn.execute(
-            f"SELECT source, target, kind FROM graph_edges WHERE target IN ({placeholders}) "  # nosec B608 -- placeholders are generated "?" marks; values bound
-            "ORDER BY kind, source, IFNULL(line, -1), IFNULL(col, -1), edge_id",
-            tuple(old_nodes),
+            f"SELECT ns.node_id AS source, nt.node_id AS target, k.kind FROM graph_edges e "
+            f"JOIN nodes ns ON e.source_pk = ns.node_pk "
+            f"JOIN nodes nt ON e.target_pk = nt.node_pk "
+            f"JOIN kinds k ON e.kind_id = k.kind_id "
+            f"WHERE e.target_pk IN ({placeholders}) "
+            "ORDER BY k.kind, ns.node_id, IFNULL(e.line, -1), IFNULL(e.col, -1), e.edge_id",
+            tuple(old_pks),
         ).fetchall()
         old_set = set(old_nodes)
+        # Schema v9: one interned marker per cascade (shared by every ref it
+        # resurrects); the retry tail is derived on read, never stored.
+        resurrect_seen_id = _intern_first_seen(conn, f"resurrect:{relpath}")
         for row in incoming:
             source, target, kind = str(row["source"]), str(row["target"]), str(row["kind"])
             if kind == _HIERARCHY_KIND or source in old_set:
                 continue
+            source_pk = _intern_node(conn, source)
+            kind_id = _intern_kind(conn, kind)
             conn.execute(
-                "INSERT INTO unresolved_refs (source_node_id, target_name, name_tail, kind, status, "
-                "first_seen, attempts) "
-                "VALUES (?, ?, ?, ?, 'pending', ?, 0)",
-                (source, names[target], names[target].rsplit(".", 1)[-1], kind, f"resurrect:{relpath}"),
+                "INSERT INTO unresolved_refs (source_node_pk, target_name, kind_id, status, "
+                "first_seen_id, attempts) VALUES (?, ?, ?, 'pending', ?, 0)",
+                (source_pk, names[target], kind_id, resurrect_seen_id),
             )
         conn.execute(
-            f"DELETE FROM graph_edges WHERE source IN ({placeholders}) OR target IN ({placeholders})",  # nosec B608 -- generated placeholders; values bound
-            tuple(old_nodes) + tuple(old_nodes),
+            f"DELETE FROM graph_edges WHERE source_pk IN ({placeholders}) OR target_pk IN ({placeholders})",  # nosec B608 -- generated placeholders; values bound
+            tuple(old_pks) + tuple(old_pks),
         )
         conn.execute(
-            f"DELETE FROM unresolved_refs WHERE source_node_id IN ({placeholders})",  # nosec B608 -- generated placeholders; values bound
-            tuple(old_nodes),
+            f"DELETE FROM unresolved_refs WHERE source_node_pk IN ({placeholders})",  # nosec B608 -- generated placeholders; values bound
+            tuple(old_pks),
         )
-        conn.execute("DELETE FROM symbols WHERE path = ?", (relpath,))
+        conn.execute("DELETE FROM symbols WHERE path_id = (SELECT path_id FROM paths WHERE path = ?)", (relpath,))
 
     def _delete_missing(self, seen: set[str], digest: Any) -> int:
         """Cascade tracked files that vanished from the walk (incremental)."""
@@ -1429,7 +1773,11 @@ class IngestionPipeline:
             file_reasons = set(scan_text(entry.relpath))
             with self._store.read() as conn:
                 rows = conn.execute(
-                    "SELECT name FROM symbols WHERE path = ? ORDER BY node_id", (entry.relpath,)
+                    "SELECT s.name FROM symbols s "
+                    "JOIN nodes n ON s.node_pk = n.node_pk "
+                    "JOIN paths p ON s.path_id = p.path_id "
+                    "WHERE p.path = ? ORDER BY n.node_id",
+                    (entry.relpath,),
                 ).fetchall()
             for row in rows:
                 file_reasons.update(scan_text(str(row["name"])))
@@ -1467,11 +1815,11 @@ class IngestionPipeline:
         file_id: str,
         nodes: list[dict[str, Any]],
         edges: list[dict[str, Any]],
-        out_nodes: list[GraphNode],
-        out_edges: list[GraphEdge],
+        out_nodes: list[dict[str, Any]],
+        out_edges: list[dict[str, Any]],
     ) -> None:
         try:
-            out_nodes.append(GraphNode(node_id=file_id, kind="file", name=Path(relpath).name, path=relpath))
+            out_nodes.append({"node_id": file_id, "kind": "file", "name": Path(relpath).name, "path": relpath})
         except GraphModelError, ValueError:
             return
         known = {file_id}
@@ -1499,7 +1847,14 @@ class IngestionPipeline:
                 )
             except GraphModelError, ValueError, KeyError:
                 continue
-            out_nodes.append(graph_node)
+            out_nodes.append({
+                "node_id": graph_node.node_id,
+                "kind": graph_node.kind,
+                "name": graph_node.name,
+                "path": graph_node.path,
+                "line": graph_node.line,
+                "col": graph_node.col,
+            })
             known.add(graph_node.node_id)
         for edge in edges:
             if str(edge["kind"]) != _HIERARCHY_KIND:
@@ -1508,15 +1863,15 @@ class IngestionPipeline:
             if source not in known or target not in known:
                 continue
             try:
-                out_edges.append(GraphEdge(source=source, target=target, kind=_HIERARCHY_KIND))
+                out_edges.append({"source": source, "target": target, "kind": _HIERARCHY_KIND})
             except GraphModelError, ValueError:
                 continue
 
     def _primary_suggestions(
         self,
         rel_input: str,
-        nodes: list[GraphNode],
-        edges: list[GraphEdge],
+        nodes: list[dict[str, Any]],
+        edges: list[dict[str, Any]],
     ) -> tuple[Mapping[str, Any], ...]:
         """Primary-split suggestions over the ingested batch (proposal-only)."""
         from know_your_context.domain import PrimaryDomain
@@ -1538,15 +1893,19 @@ class IngestionPipeline:
             return ()
         for node in nodes:
             try:
-                graph.add_node(node)
+                graph.add_node(GraphNode(**node))
             except GraphModelError:
                 continue
         for edge in edges:
             try:
-                graph.add_edge(edge)
+                graph.add_edge(GraphEdge(**edge))
             except GraphModelError:
                 continue
-        file_ids = sorted(n.node_id for n in nodes if n.kind == "file" and graph.contains_parent(n.node_id) is None)
+        file_ids = sorted(
+            n["node_id"]
+            for n in nodes
+            if n["kind"] == "file" and graph.contains_parent(n["node_id"]) is None
+        )
         for fid in file_ids:
             try:
                 graph.add_edge(GraphEdge(source=root_id, target=fid, kind="contains"))
@@ -1594,6 +1953,40 @@ def _typed(error: BaseException) -> BaseException:
 # ------------------------------------------------------------- determinism
 
 
+def _ingestion_rows(
+    conn: sqlite3.Connection,
+) -> tuple[list[sqlite3.Row], list[sqlite3.Row], list[sqlite3.Row], list[sqlite3.Row]]:
+    """``(files, symbols, graph_edges, unresolved_refs)`` in canonical order.
+
+    One place that knows the v8 join shape back to the public columns;
+    :func:`canonical_ingestion_dump` only assembles the document.
+    """
+    files = conn.execute(
+        "SELECT path, sha256, size, mtime, language, generated_hint, extraction_version FROM files ORDER BY path"
+    ).fetchall()
+    symbols = conn.execute(
+        "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col "
+        "FROM symbols s "
+        "JOIN nodes n ON s.node_pk = n.node_pk "
+        "JOIN kinds k ON s.kind_id = k.kind_id "
+        "JOIN paths p ON s.path_id = p.path_id "
+        "ORDER BY n.node_id"
+    ).fetchall()
+    edges = conn.execute(
+        "SELECT e.edge_id, ns.node_id AS source, nt.node_id AS target, k.kind, "
+        "e.line, e.col, e.metadata, e.provenance "
+        "FROM graph_edges e "
+        "JOIN nodes ns ON e.source_pk = ns.node_pk "
+        "JOIN nodes nt ON e.target_pk = nt.node_pk "
+        "JOIN kinds k ON e.kind_id = k.kind_id "
+        "ORDER BY e.edge_id"
+    ).fetchall()
+    refs = conn.execute(
+        f"{UNRESOLVED_REF_SELECT} ORDER BY r.ref_id"  # nosec B608 -- module-owned projection
+    ).fetchall()
+    return files, symbols, edges, refs
+
+
 def canonical_ingestion_dump(store: EventStore, *, include_ids: bool = True) -> str:
     """A byte-stable dump of the v3 ingestion tables.
 
@@ -1609,12 +2002,7 @@ def canonical_ingestion_dump(store: EventStore, *, include_ids: bool = True) -> 
     an incremental history and a fresh ingest use the logical form.
     """
     with store.read() as conn:
-        files = conn.execute(
-            "SELECT path, sha256, size, mtime, language, generated_hint, extraction_version FROM files ORDER BY path"
-        ).fetchall()
-        symbols = conn.execute("SELECT * FROM symbols ORDER BY node_id").fetchall()
-        edges = conn.execute("SELECT * FROM graph_edges ORDER BY edge_id").fetchall()
-        refs = conn.execute("SELECT * FROM unresolved_refs ORDER BY ref_id").fetchall()
+        files, symbols, edges, refs = _ingestion_rows(conn)
 
     def _rows(rows: Any, drop: tuple[str, ...]) -> list[dict[str, Any]]:
         return [{k: v for k, v in dict(row).items() if k not in drop} for row in rows]

@@ -1,0 +1,382 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "wave0-competitive-manifest.v1",
+  "type": "object",
+  "required": [
+    "schema",
+    "run_id",
+    "status",
+    "identity",
+    "cells",
+    "ledgers"
+  ],
+  "properties": {
+    "schema": {
+      "const": "wave0-competitive-manifest.v1"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "enum": [
+        "PLANNED",
+        "RUNNING",
+        "COMPLETE",
+        "INVALID"
+      ]
+    },
+    "identity": {
+      "$ref": "#/$defs/identity"
+    },
+    "ledgers": {
+      "type": "object",
+      "required": [
+        "graphify",
+        "codegraph"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "graphify": {
+          "type": "string",
+          "minLength": 1
+        },
+        "codegraph": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "cells": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/cell"
+      }
+    },
+    "freeze": {
+      "$ref": "#/$defs/freeze"
+    },
+    "instrument_identity": {
+      "$ref": "#/$defs/instrument_identity"
+    },
+    "coverage": {
+      "$ref": "#/$defs/coverage"
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "identity": {
+      "type": "object",
+      "required": [
+        "head",
+        "corpus_sha256",
+        "harness_sha256",
+        "hardware",
+        "command",
+        "exit_code",
+        "started_at",
+        "ended_at"
+      ],
+      "properties": {
+        "head": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "corpus_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "harness_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "hardware": {
+          "type": "string",
+          "minLength": 1
+        },
+        "command": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "started_at": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ended_at": {
+          "type": "string",
+          "minLength": 1
+        },
+        "code_identity": {
+          "$ref": "#/$defs/code_identity"
+        },
+        "instrument_identity": {
+          "$ref": "#/$defs/instrument_identity"
+        }
+      }
+    },
+    "cell": {
+      "type": "object",
+      "required": [
+        "run_id",
+        "level",
+        "product",
+        "status"
+      ],
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "level": {
+          "enum": [
+            "L1",
+            "L2",
+            "L3",
+            "L4",
+            "L5",
+            "L6"
+          ]
+        },
+        "product": {
+          "enum": [
+            "kyc",
+            "graphify",
+            "codegraph"
+          ]
+        },
+        "status": {
+          "enum": [
+            "OK",
+            "ERROR",
+            "TIMEOUT",
+            "MISSING",
+            "INVALID"
+          ]
+        },
+        "identity": {
+          "$ref": "#/$defs/identity"
+        },
+        "raw_output": {
+          "type": "string",
+          "minLength": 1
+        },
+        "raw_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "metrics": {
+          "type": "object"
+        }
+      }
+    },
+    "code_identity": {
+      "type": "object",
+      "description": "Optional. Pins the module tree the interpreter actually loads. When a run records executable_sha256 for an editable install, that value is a launcher shim and this block is the code pin.",
+      "required": [
+        "code_sha256",
+        "digest_algorithm",
+        "module_root",
+        "code_file_count"
+      ],
+      "properties": {
+        "code_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "digest_algorithm": {
+          "type": "string",
+          "minLength": 1
+        },
+        "module_root": {
+          "type": "string",
+          "minLength": 1
+        },
+        "code_file_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "code_files": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/sha256"
+          }
+        },
+        "interpreter": {
+          "type": "string"
+        },
+        "instrument": {
+          "$ref": "#/$defs/instrument_identity"
+        },
+        "result_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "instrument_identity": {
+      "type": "object",
+      "description": "Optional. L-014: the measuring harness (bench/competitive) as a distinct identity. A run whose instrument is not pinned is auditable but not re-executable; 'same result' rests on this and the product identity, not the product alone.",
+      "required": [
+        "instrument_sha256",
+        "digest_algorithm",
+        "instrument_root",
+        "instrument_file_count"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "instrument_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "digest_algorithm": {
+          "type": "string",
+          "minLength": 1
+        },
+        "instrument_root": {
+          "type": "string",
+          "minLength": 1
+        },
+        "instrument_file_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "instrument_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "instrument_files": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/sha256"
+          }
+        },
+        "entry_points": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/sha256"
+          }
+        },
+        "pins": {
+          "type": "string"
+        },
+        "cannot_pin": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "description": "Optional. L-015: each product's accepted-file count and declared reject reason, so a cross-product metric cannot be read without the input split it was measured on.",
+      "required": [
+        "corpus_files",
+        "products"
+      ],
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "corpus_files": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "products": {
+          "type": "object",
+          "required": [
+            "kyc",
+            "graphify",
+            "codegraph"
+          ],
+          "properties": {
+            "kyc": {
+              "$ref": "#/$defs/coverage_entry"
+            },
+            "graphify": {
+              "$ref": "#/$defs/coverage_entry"
+            },
+            "codegraph": {
+              "$ref": "#/$defs/coverage_entry"
+            }
+          }
+        }
+      }
+    },
+    "coverage_entry": {
+      "type": "object",
+      "required": [
+        "accepted_files",
+        "corpus_files",
+        "reject_reason"
+      ],
+      "properties": {
+        "product": {
+          "type": "string"
+        },
+        "corpus_files": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "scanned_files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "accepted_files": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "rejected_files": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reject_reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "inferred": {
+          "type": "boolean"
+        }
+      }
+    },
+    "freeze": {
+      "type": "object",
+      "description": "Optional. Per-run freeze: path must live inside the run directory, never in a shared folder that the next run overwrites.",
+      "required": [
+        "run_id",
+        "path",
+        "code_sha256"
+      ],
+      "properties": {
+        "run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "code_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "tree_digest": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    }
+  }
+}

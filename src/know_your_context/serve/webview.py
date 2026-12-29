@@ -127,7 +127,7 @@ from know_your_context.serve.middleware import (
     TimingMiddleware,
     TypedErrorMiddleware,
 )
-from know_your_context.store import EventStore
+from know_your_context.store import UNRESOLVED_NAME_TAIL_SQL, EventStore
 from know_your_context.viz.layout import LayoutError
 from know_your_context.viz.layout import layout as compute_layout
 
@@ -1937,13 +1937,22 @@ class WebviewApp:
                 for row in conn.execute("SELECT status, COUNT(*) AS n FROM unresolved_refs GROUP BY status").fetchall()
             }
             top_failed = conn.execute(
-                "SELECT name_tail, COUNT(*) AS n FROM unresolved_refs WHERE status = 'failed' "
+                "SELECT "
+                f"{UNRESOLVED_NAME_TAIL_SQL} AS name_tail, COUNT(*) AS n "
+                "FROM unresolved_refs r "
+                "JOIN kinds k ON r.kind_id = k.kind_id "
+                "WHERE r.status = 'failed' "
                 "GROUP BY name_tail ORDER BY n DESC, name_tail LIMIT ?",
                 (samples_max,),
             ).fetchall()
             samples = conn.execute(
-                "SELECT source_node_id, target_name, name_tail, kind, failure_reason, attempts "
-                "FROM unresolved_refs WHERE status = 'failed' ORDER BY ref_id LIMIT ?",
+                "SELECT n.node_id AS source_node_id, r.target_name, "
+                f"{UNRESOLVED_NAME_TAIL_SQL} AS name_tail, "
+                "k.kind, r.failure_reason, r.attempts "
+                "FROM unresolved_refs r "
+                "JOIN nodes n ON r.source_node_pk = n.node_pk "
+                "JOIN kinds k ON r.kind_id = k.kind_id "
+                "WHERE r.status = 'failed' ORDER BY r.ref_id LIMIT ?",
                 (samples_max,),
             ).fetchall()
         return {
@@ -2137,17 +2146,24 @@ class WebviewApp:
         clauses: list[str] = []
         args: list[Any] = []
         if kind is not None:
-            clauses.append("kind = ?")
+            clauses.append("k.kind = ?")
             args.append(kind)
         if source is not None:
-            clauses.append("source = ?")
+            clauses.append("ns.node_id = ?")
             args.append(source)
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        from_clause = (
+            " FROM graph_edges e"
+            " JOIN nodes ns ON e.source_pk = ns.node_pk"
+            " JOIN nodes nt ON e.target_pk = nt.node_pk"
+            " JOIN kinds k ON e.kind_id = k.kind_id"
+        )
         with self._store.read() as conn:
-            total = int(conn.execute(f"SELECT COUNT(*) AS n FROM graph_edges{where}", args).fetchone()["n"])  # nosec B608 -- clauses are fixed strings, values bound
+            total = int(conn.execute(f"SELECT COUNT(*) AS n{from_clause}{where}", args).fetchone()["n"])  # nosec B608 -- clauses are fixed strings, values bound
             rows = conn.execute(
-                f"SELECT edge_id, source, target, kind, line, col, provenance FROM graph_edges{where} "  # nosec B608 -- clauses are fixed strings, values bound
-                "ORDER BY edge_id LIMIT ? OFFSET ?",
+                f"SELECT e.edge_id, ns.node_id AS source, nt.node_id AS target, k.kind AS kind, "  # nosec B608 -- clauses are fixed strings, values bound
+                f"e.line, e.col, e.provenance{from_clause}{where} "
+                "ORDER BY e.edge_id LIMIT ? OFFSET ?",
                 (*args, limit, offset),
             ).fetchall()
         edges = [
@@ -2279,16 +2295,22 @@ class WebviewApp:
         clauses: list[str] = []
         args: list[Any] = []
         if kind is not None:
-            clauses.append("kind = ?")
+            clauses.append("k.kind = ?")
             args.append(kind)
         if path_prefix is not None:
-            clauses.append("path LIKE ? ESCAPE '\\'")
+            clauses.append("p.path LIKE ? ESCAPE '\\'")
             args.append(_like_escape(path_prefix) + "%")
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        from_clause = (
+            " FROM symbols s"
+            " JOIN nodes n ON s.node_pk = n.node_pk"
+            " JOIN kinds k ON s.kind_id = k.kind_id"
+            " JOIN paths p ON s.path_id = p.path_id"
+        )
         with self._store.read() as conn:
-            total = int(conn.execute(f"SELECT COUNT(*) AS n FROM symbols{where}", args).fetchone()["n"])  # nosec B608 -- clauses are fixed strings, values bound
+            total = int(conn.execute(f"SELECT COUNT(*) AS n{from_clause}{where}", args).fetchone()["n"])  # nosec B608 -- clauses are fixed strings, values bound
             rows = conn.execute(
-                f"SELECT node_id, name, kind, path, line, col FROM symbols{where} "  # nosec B608 -- clauses are fixed strings, values bound
+                f"SELECT n.node_id AS node_id, s.name, k.kind, p.path, s.line, s.col{from_clause}{where} "  # nosec B608 -- clauses are fixed strings, values bound
                 "ORDER BY node_id LIMIT ? OFFSET ?",
                 (*args, limit, offset),
             ).fetchall()
@@ -2340,7 +2362,12 @@ class WebviewApp:
             raise _BadRequest(f"limit must be in [1, {search_max}], got {limit}")
         with self._store.read() as conn:
             rows = conn.execute(
-                "SELECT node_id, name, kind, path, line FROM symbols WHERE name LIKE ? ESCAPE '\\' "
+                "SELECT n.node_id AS node_id, s.name, k.kind, p.path, s.line "
+                "FROM symbols s "
+                "JOIN nodes n ON s.node_pk = n.node_pk "
+                "JOIN kinds k ON s.kind_id = k.kind_id "
+                "JOIN paths p ON s.path_id = p.path_id "
+                "WHERE s.name LIKE ? ESCAPE '\\' "
                 "ORDER BY name, node_id LIMIT ?",
                 (_like_escape(query.strip()) + "%", limit),
             ).fetchall()
@@ -2371,8 +2398,14 @@ class WebviewApp:
                 conn.execute("SELECT COUNT(*) AS n FROM unresolved_refs WHERE status = ?", (status,)).fetchone()["n"]
             )
             rows = conn.execute(
-                "SELECT ref_id, source_node_id, target_name, name_tail, kind, status, attempts, "
-                "failure_reason, first_seen FROM unresolved_refs WHERE status = ? ORDER BY ref_id LIMIT ? OFFSET ?",
+                "SELECT r.ref_id, n.node_id AS source_node_id, r.target_name, "
+                f"{UNRESOLVED_NAME_TAIL_SQL} AS name_tail, k.kind, r.status, "
+                "r.attempts, r.failure_reason, fs.seen AS first_seen "
+                "FROM unresolved_refs r "
+                "JOIN nodes n ON r.source_node_pk = n.node_pk "
+                "JOIN kinds k ON r.kind_id = k.kind_id "
+                "JOIN first_seen fs ON fs.first_seen_id = r.first_seen_id "
+                "WHERE r.status = ? ORDER BY r.ref_id LIMIT ? OFFSET ?",
                 (status, limit, offset),
             ).fetchall()
         refs = [

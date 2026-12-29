@@ -1,0 +1,60 @@
+{
+  "schema": "competitive-corpus-source-selection.v2",
+  "hash_algorithm": "git-blob-path-sha256-v1",
+  "status": "admission_pending",
+  "executable": false,
+  "purpose": "Auditable source selection proposal for real, non-materialized L1-L4 corpora; this file is not an admission record and must not be materialized.",
+  "research_date": "2026-11-22T00:00:00Z",
+  "repository_observed": {
+    "path": "/root/know-your-context",
+    "commit": "4064f32e9e79abe3ca0e9195f4373511894faf60"
+  },
+  "measurement": {
+    "file_set": "git ls-files for Git trees; regular files under the declared root for non-Git sources",
+    "loc": "exact count of newline bytes (data.count(b'\\n')); this is a conservative availability measure, not a language-aware benchmark LOC rule",
+    "bytes": "sum of exact file byte lengths",
+    "tree_sha256": "SHA-256 over sorted relative path bytes, NUL, and per-file SHA-256 digest",
+    "materialized": false,
+    "measured_at": "2026-11-22T00:00:00Z"
+  },
+  "contract": {
+    "L1": {"file_count_min": 100, "loc_min": 5843, "bytes_min": 400000, "manifest": "corpus/L1/manifest.json"},
+    "L2": {"file_count_min": 1000, "loc_min": 58295, "bytes_min": 4000000, "manifest": "corpus/L2/manifest.json"},
+    "L3": {"file_count_min": 5000, "loc_min": 294082, "bytes_min": 20000000, "manifest": "corpus/L3/manifest.json"},
+    "L4": {"file_count_min": 5137, "loc_min": 2117598, "bytes_min": 76800000, "manifest": "corpus/L4/manifest.json"},
+    "L5": {"file_count_min": 10274, "loc_min": 4235196, "bytes_min": 153600000, "manifest": "corpus/L5/manifest.json"},
+    "L6": {"file_count_min": 20548, "loc_min": 8470392, "bytes_min": 307200000, "manifest": "corpus/L6/manifest.json"}
+  },
+  "duplicate_policy": {
+    "scope": "global across all levels and all provenance entries",
+    "identity": "exact file bytes, identified by SHA-256 and byte comparison on collision",
+    "rule": "a file content hash may occur at most once across L1-L6; duplicate paths, renamed copies, copied snapshots, concatenation, truncation, rewriting, generated padding, and row multiplication are forbidden",
+    "selection": "sort candidates by (source_id, relative_path) and select whole files only; remeasure after excluding hashes already assigned to an earlier level",
+    "failure": "any duplicate or unverifiable provenance blocks materialization and admission"
+  },
+  "provenance": [
+    {"source_id": "graphify", "path": "/root/src/graphify", "kind": "git_tree", "commit": "10130e79ed9caf8f60d998073e097531eaa1a395", "files": 1068, "loc": 406049, "bytes": 28728585, "tree_sha256": "fb80f2b6d33d8dc3657c6991db1b281b9ae426b93fee863df560b6509105095b"},
+    {"source_id": "codegraph", "path": "/root/src/codegraph", "kind": "git_tree", "commit": "c30696703dcc01814d2531e24481fcbdd33572f7", "files": 1695, "loc": 3100044, "bytes": 170882899, "tree_sha256": "fe5f1c917e9bf4da6d5f620b36d43519a013cdb9e07770c42a6405c44cbbabe6"},
+    {"source_id": "headroom", "path": "/root/src/headroom", "kind": "git_tree", "commit": "df11f2749862a0090db11f7fca3e7dc42a75b612", "files": 2641, "loc": 1020215, "bytes": 72947813, "tree_sha256": "ca626a2c9bc75293323e3a6cfaff4217c60fbf7d32a7e889da93b3d85c911686"},
+    {"source_id": "pm-skills", "path": "/root/src/pm-skills", "kind": "git_tree", "commit": "07b34f64ee828df08953f505b7f747aef85ae7c6", "files": 161, "loc": 36481, "bytes": 6298622, "tree_sha256": "37fbe6a52bc92c9f2bb76cdafcde23a66d009a8b40b938ac042c0ced8c73247f"},
+    {"source_id": "rtk", "path": "/root/src/rtk", "kind": "git_tree", "commit": "f16becacd2f40616839333b3e0e281e40a0bc823", "files": 798, "loc": 255085, "bytes": 9337838, "tree_sha256": "e9bc5cf7ac94840bb03acbff6fc4182ec26925d93dc719f8132e0c2a3b9da084"},
+    {"source_id": "skills", "path": "/root/src/skills", "kind": "git_tree", "commit": "49dd158d1076134a641b33efb035946536778336", "files": 190, "loc": 10155, "bytes": 739146, "tree_sha256": "459b8bc8586552eae5b3a35be36d8d5f80be06ef805fc1a297f012916574af11"},
+    {"source_id": "superpowers", "path": "/root/src/superpowers", "kind": "git_tree", "commit": "bb92a77741419a4ab5f06e711a283343f1ada0c3", "files": 238, "loc": 49445, "bytes": 2068598, "tree_sha256": "51ba2f3624dc2b71f31bbc58104daf2d413d3faf43dde9eaae7fd096fbf3e6b8"}
+  ],
+  "levels": {
+    "L1": {"status": "selected_not_materialized", "sources": ["graphify"], "selection": "deterministic first 100 globally unused whole files from graphify at the pinned commit", "candidate_observed": {"files": 1068, "loc": 406049, "bytes": 28728585}, "exact_selected_totals": null, "requirements": null},
+    "L2": {"status": "selected_not_materialized", "sources": ["codegraph"], "selection": "deterministic first 1000 globally unused whole files from codegraph at the pinned commit", "candidate_observed": {"files": 1695, "loc": 3100044, "bytes": 170882899}, "exact_selected_totals": null, "requirements": null},
+    "L3": {"status": "selected_not_materialized", "sources": ["codegraph", "graphify", "headroom", "pm-skills", "rtk", "skills", "superpowers"], "selection": "deterministic union of globally unused whole files, codegraph first, then remaining sources in source_id order, stopping only after all minima are met", "candidate_pool_observed": {"files": 6791, "loc": 4877474, "bytes": 291003501}, "exact_selected_totals": null, "requirements": null},
+    "L4": {"status": "selected_not_materialized", "sources": ["codegraph", "graphify", "headroom", "pm-skills", "rtk", "skills", "superpowers"], "selection": "deterministic union of globally unused whole files, codegraph/headroom/graphify primary and remaining sources in source_id order, stopping only after all minima are met", "candidate_pool_observed": {"files": 6791, "loc": 4877474, "bytes": 291003501}, "exact_selected_totals": null, "requirements": null},
+    "L5": {"status": "blocked", "sources": [], "reason": "current seven-repository inventory is at least 3483 files short before duplicate removal; no honest source selection verified", "required": {"files": 10274, "loc": 4235196, "bytes": 153600000}},
+    "L6": {"status": "blocked", "sources": [], "reason": "current seven-repository inventory is at least 13757 files short before duplicate removal; no honest source selection verified", "required": {"files": 20548, "loc": 8470392, "bytes": 307200000}}
+  },
+  "admission": {
+    "status": "admission_pending",
+    "executable": false,
+    "admitted_levels": [],
+    "materialized_levels": [],
+    "rule": "source selection alone never satisfies admission; exact per-file manifest, duplicate audit, materialization, and preflight are required",
+    "requirements_rule": "requirements must be an exact non-null object with file_count, loc, and bytes; null or missing requirements are refused by materialize_levels"
+  }
+}

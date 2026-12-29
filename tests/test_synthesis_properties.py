@@ -27,6 +27,7 @@ from pathlib import Path
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from _graph_views import edge_rows
 from know_your_context.resolve.name_matcher import (
     NameMatchResolver,
     match_name,
@@ -277,12 +278,7 @@ class TestCallbackCapsHold:
             ReferenceResolver().resolve_pending(store)
             run_synthesis(store, config=config)
             with store.read() as conn:
-                rows = [
-                    tuple(row)
-                    for row in conn.execute(
-                        "SELECT source, target FROM graph_edges WHERE provenance = 'synthesis:callback_edges'"
-                    )
-                ]
+                rows = edge_rows(conn, where="e.provenance = 'synthesis:callback_edges'")
             assert len(rows) <= 3 * 2 * len(scenario[0])
         finally:
             store.close()
@@ -388,9 +384,10 @@ class TestMeasuredFalsePositiveRate:
             with store.read() as conn:
                 synth = [
                     (str(row["source"]), str(row["target"]))
-                    for row in conn.execute(
-                        "SELECT source, target FROM graph_edges WHERE provenance = ?",
-                        (f"synthesis:{PASS_METHOD_CLASS_CONTAINMENT}",),
+                    for row in edge_rows(
+                        conn,
+                        where="e.provenance = ?",
+                        params=(f"synthesis:{PASS_METHOD_CLASS_CONTAINMENT}",),
                     )
                 ]
             true_positives = {("class:Alpha", "method:m1"), ("class:Alpha", "method:m2")}
@@ -445,9 +442,10 @@ class TestMeasuredFalsePositiveRate:
             with store.read() as conn:
                 synth = {
                     (str(row["source"]), str(row["target"]))
-                    for row in conn.execute(
-                        "SELECT source, target FROM graph_edges WHERE provenance = ?",
-                        (f"synthesis:{PASS_CALLBACK_EDGES}",),
+                    for row in edge_rows(
+                        conn,
+                        where="e.provenance = ?",
+                        params=(f"synthesis:{PASS_CALLBACK_EDGES}",),
                     )
                 }
             assert ("function:boot", "function:handle_update") in synth  # TP

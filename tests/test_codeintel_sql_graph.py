@@ -12,6 +12,7 @@ RED first: the module under test does not exist until the GREEN step.
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -37,6 +38,48 @@ from know_your_context.ops.codeintel_cli import (
 )
 from know_your_context.store import EventStore
 
+# ------------------------------------------------------------------ RED: v8 schema break
+#
+# Run6 INVALID: W-A v8 interning replaced symbols.node_id with
+# node_pk/kind_id/path_id, but code_intel_sql.py was never updated — all 6 W1
+# callers-of queries fail with sqlite3.OperationalError: no such column:
+# node_id. This test reproduces the exact failure on a real v8 store before
+# any fix is applied.
+
+
+def test_w1_callers_of_works_on_v8_store(tmp_path: Path) -> None:
+    """W1 callers-of must not raise sqlite3.OperationalError on a v8 store.
+
+    The v8 schema interning replaced symbols.node_id (TEXT) with node_pk
+    (INTEGER) + kind_id/path_id foreign keys, and graph_edges.source/target
+    with source_pk/target_pk. The SQL queries in code_intel_sql.py must JOIN
+    through nodes/kinds/paths to resolve the TEXT identifiers.
+    """
+    path = tmp_path / "v8.sqlite3"
+    store = EventStore(path)
+    store.upsert_symbol(node_id="n:a", name="alpha", kind="function", path="a.py", line=1, col=0)
+    store.upsert_symbol(node_id="n:b", name="beta", kind="function", path="b.py", line=2, col=0)
+    store.add_graph_edge("n:a", "n:b", "calls", line=1)
+    store.close()
+
+    # Verify the store really is v8 (no node_id column in symbols).
+    conn = sqlite3.connect(path)
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="no such column: node_id"):
+            conn.execute("SELECT node_id FROM symbols").fetchone()
+    finally:
+        conn.close()
+
+    # The SQL graph must open and answer callers-of without raising.
+    sql_graph = open_sql_code_graph(EventStore(path))
+    assert sql_graph is not None
+    try:
+        result = callers_of(sql_graph, "beta", max_depth=1, max_results=50)
+        assert result["total"] == 1
+        assert result["entries"][0]["node_id"] == "n:a"
+    finally:
+        sql_graph.close()
+
 
 def _seed_rich_store(path: Path) -> Path:
     """A store with the dirty rows the in-memory builder guards against.
@@ -60,13 +103,52 @@ def _seed_rich_store(path: Path) -> Path:
     store.add_graph_edge("n:c", "n:d", "calls", line=1)
     store.add_graph_edge("n:file", "n:a", "contains", line=1)
     # Dirty rows the builder drops; insert via raw SQL (the public API guards).
-    store.execute_raw("INSERT INTO graph_edges (source, target, kind, line) VALUES ('n:a', 'n:a', 'calls', 9)")
-    store.execute_raw("INSERT INTO graph_edges (source, target, kind, line) VALUES ('n:a', 'n:ghost', 'calls', 9)")
-    store.execute_raw("INSERT INTO graph_edges (source, target, kind, line) VALUES ('n:a', 'n:b', '', 9)")
-    store.execute_raw("INSERT INTO graph_edges (source, target, kind, line) VALUES ('', 'n:b', 'calls', 9)")
-    store.execute_raw("INSERT INTO graph_edges (source, target, kind, line) VALUES ('n:b', 'n:c', 'calls', NULL)")
+    # v8 schema: source/target are INTEGER FKs to nodes.node_pk, kind is
+    # INTEGER FK to kinds.kind_id. We must look up the interned ids.
+    def _node_pk(node_id: str) -> int:
+        row = store.execute_raw("SELECT node_pk FROM nodes WHERE node_id = ?", (node_id,)).fetchone()
+        return int(row[0])
+
+    def _kind_id(kind: str) -> int:
+        row = store.execute_raw("SELECT kind_id FROM kinds WHERE kind = ?", (kind,)).fetchone()
+        return int(row[0])
+
+    a_pk = _node_pk("n:a")
+    b_pk = _node_pk("n:b")
+    c_pk = _node_pk("n:c")
+    calls_kid = _kind_id("calls")
+    # The empty-string kind is not interned by the public API; insert it.
+    store.execute_raw("INSERT OR IGNORE INTO kinds (kind) VALUES ('')")
+    empty_kind_id = _kind_id("")
+    # The ghost and empty-string node_ids are not interned by the public API.
+    store.execute_raw("INSERT OR IGNORE INTO nodes (node_id) VALUES ('n:ghost')")
+    store.execute_raw("INSERT OR IGNORE INTO nodes (node_id) VALUES ('')")
+    ghost_pk = _node_pk("n:ghost")
+    empty_pk = _node_pk("")
+
     store.execute_raw(
-        "INSERT INTO graph_edges (source, target, kind, line, col) VALUES ('n:b', 'n:c', 'calls', NULL, 5)"
+        "INSERT INTO graph_edges (source_pk, target_pk, kind_id, line) VALUES (?, ?, ?, ?)",
+        (a_pk, a_pk, calls_kid, 9),
+    )
+    store.execute_raw(
+        "INSERT INTO graph_edges (source_pk, target_pk, kind_id, line) VALUES (?, ?, ?, ?)",
+        (a_pk, ghost_pk, calls_kid, 9),
+    )
+    store.execute_raw(
+        "INSERT INTO graph_edges (source_pk, target_pk, kind_id, line) VALUES (?, ?, ?, ?)",
+        (a_pk, b_pk, empty_kind_id, 9),
+    )
+    store.execute_raw(
+        "INSERT INTO graph_edges (source_pk, target_pk, kind_id, line) VALUES (?, ?, ?, ?)",
+        (empty_pk, b_pk, calls_kid, 9),
+    )
+    store.execute_raw(
+        "INSERT INTO graph_edges (source_pk, target_pk, kind_id, line) VALUES (?, ?, ?, ?)",
+        (b_pk, c_pk, calls_kid, None),
+    )
+    store.execute_raw(
+        "INSERT INTO graph_edges (source_pk, target_pk, kind_id, line, col) VALUES (?, ?, ?, ?, ?)",
+        (b_pk, c_pk, calls_kid, None, 5),
     )
     store.close()
     return path
@@ -467,6 +549,12 @@ def test_edge_count_plan_probes_symbols_pk(rich_store: Path) -> None:
     ``symbols`` PRIMARY KEY (a covering ``SEARCH ... node_id=?`` per side)
     — a ``SCAN`` of ``symbols`` would make the aggregation scale with the
     symbol table, not the answer.
+
+    Schema v7 (W-A index diet): the edge stream no longer rides the dropped
+    5-column ``idx_graph_edges_identity``; SQLite now streams ``graph_edges``
+    through ``idx_graph_edges_source_kind`` (same rows, same order-neutral
+    DISTINCT semantics). What this test still pins is the part that matters
+    for scaling: no ``symbols`` scan.
     """
     store = EventStore(rich_store)
     try:
@@ -479,8 +567,10 @@ def test_edge_count_plan_probes_symbols_pk(rich_store: Path) -> None:
             graph.close()
     finally:
         store.close()
-    assert any("SCAN e USING INDEX idx_graph_edges_identity" in line for line in plan)
-    assert sum("SEARCH" in line and "sqlite_autoindex_symbols_1" in line for line in plan) >= 2
+    assert any("SCAN e USING INDEX idx_graph_edges_source_kind" in line for line in plan), plan
+    # v8: endpoint validity is enforced by EXISTS probes of the symbols
+    # INTEGER PRIMARY KEY (node_pk), not the old TEXT autoindex.
+    assert sum("SEARCH" in line and "EXISTS" in line and "PRIMARY KEY" in line for line in plan) >= 2
     assert not any("SCAN" in line and "symbols" in line for line in plan), plan
 
 
@@ -723,7 +813,9 @@ def test_readonly_connection_bounded_pager(tmp_path: Path) -> None:
             f"read-only pager cache must stay bounded, got cache_size={cache_kib}"
         )
         # The connection still answers queries with the capped cache.
-        assert conn.execute("SELECT node_id FROM symbols WHERE node_id = 'n:a'").fetchone()[0] == "n:a"
+        assert conn.execute(
+            "SELECT n.node_id FROM symbols s JOIN nodes n ON s.node_pk = n.node_pk WHERE n.node_id = 'n:a'"
+        ).fetchone()[0] == "n:a"
     finally:
         conn.close()
 

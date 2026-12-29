@@ -36,6 +36,7 @@ from pathlib import Path
 
 import pytest
 
+from _graph_views import edge_rows as _edge_view_rows
 from know_your_context.resolve.synthesis import (
     PASS_DEPENDENCY_INJECTION,
     PASS_EVENT_HANDLER_WIRING,
@@ -107,7 +108,7 @@ def add_failed_ref(
     store: EventStore, source: str, target: str, kind: str = "calls", *, reason: str = "no_resolution"
 ) -> int:
     ref_id = store.insert_unresolved_ref(
-        source_node_id=source, target_name=target, kind=kind, name_tail=None, first_seen=SEEN
+        source_node_id=source, target_name=target, kind=kind, first_seen=SEEN
     )
     store.record_resolution_attempt(ref_id, outcome="failed", reason=reason)
     return ref_id
@@ -116,8 +117,14 @@ def add_failed_ref(
 def edge_rows(store: EventStore) -> list[tuple[str, str, str, str | None, str]]:
     with store.read() as conn:
         return [
-            (str(r[0]), str(r[1]), str(r[2]), None if r[3] is None else str(r[3]), str(r[4]))
-            for r in conn.execute("SELECT source, target, kind, metadata, provenance FROM graph_edges ORDER BY edge_id")
+            (
+                str(r["source"]),
+                str(r["target"]),
+                str(r["kind"]),
+                None if r["metadata"] is None else str(r["metadata"]),
+                str(r["provenance"]),
+            )
+            for r in _edge_view_rows(conn)
         ]
 
 

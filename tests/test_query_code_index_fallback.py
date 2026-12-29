@@ -129,6 +129,62 @@ def test_access_only_skips_fallback(tmp_path: Path) -> None:
     store.close()
 
 
+def test_l1_w2_adversarial_cache_query_hits_target_file(tmp_path: Path) -> None:
+    """L1 run2 W2-2 miss: 'adversarial cache test error detection' must reach
+    headroom/benchmarks/adversarial_ccr_tests.py.
+
+    Root cause (reproduced against the L1 corpus, run2/raw/kyc/rep1/L1-W2-2):
+    the fallback resolved all exact/CI stages before any substring stage. The
+    token ``cache`` is an exact import-symbol name in the decoy
+    ``agent_cost_benchmark.py``, so ``ranked`` was non-empty and the substring
+    stage — the only stage that can see ``test_adversarial_field_names`` /
+    ``test_all_items_are_errors`` — never ran. The response held one wrong-file
+    ``import`` node and the scorer's substring check on
+    ``adversarial_ccr_tests.py`` failed (w2_hit_rate 0.75 vs 1.0 both
+    opponents). The fix gates the substring skip PER TOKEN: only a token with
+    its own exact/CI hit skips its substring net.
+    """
+    corpus = tmp_path / "corpus"
+    bench = corpus / "headroom" / "benchmarks"
+    bench.mkdir(parents=True)
+    (bench / "agent_cost_benchmark.py").write_text(
+        "def show_cache_alignment():\n"
+        "    from headroom.cache import DetectorConfig, DynamicContentDetector\n"
+        "    return DetectorConfig, DynamicContentDetector\n",
+        encoding="utf-8",
+    )
+    (bench / "adversarial_ccr_tests.py").write_text(
+        "class AdversarialResult:\n"
+        "    pass\n\n"
+        "def test_adversarial_field_names() -> AdversarialResult:\n"
+        "    return AdversarialResult()\n\n"
+        "def test_all_items_are_errors() -> AdversarialResult:\n"
+        "    return AdversarialResult()\n\n"
+        "def test_hidden_error_in_nested_structure() -> AdversarialResult:\n"
+        "    return AdversarialResult()\n",
+        encoding="utf-8",
+    )
+    store = EventStore(tmp_path / "soul.sqlite3")
+    from know_your_context.ingest.pipeline import IngestionBudget, IngestionPipeline
+
+    pipeline = IngestionPipeline(
+        store,
+        budget=IngestionBudget(max_files=65536, max_nodes=100_000, max_edges=100_000, max_refs=100_000),
+        actor="test",
+    )
+    report = pipeline.ingest_path(corpus, incremental=True, recursive=True, resolve=True)
+    assert report.stats["proposed"] == 2
+    service = KnowledgeService(store, GraphProjector(store, output_root=tmp_path / "out"))
+
+    response = service.query(QueryRequest(purpose="adversarial cache test error detection", token_budget=1024))
+    assert response.routing == "code_index_fallback"
+    paths = {node.summary.split(" in ")[-1].rsplit(":", 1)[0] for node in response.results}
+    assert "headroom/benchmarks/adversarial_ccr_tests.py" in paths, (
+        f"the W2-2 target file must be in the fallback results, got {sorted(paths)}"
+    )
+    store.close()
+
+
 def test_fallback_skips_substring_scan_when_exact_hits_exist(tmp_path: Path) -> None:
     """Storm cost (L3, 50 agents): 46/50 fallback queries timed out at 120 s.
 
@@ -153,4 +209,30 @@ def test_fallback_skips_substring_scan_when_exact_hits_exist(tmp_path: Path) -> 
     miss = service.query(QueryRequest(purpose="idget", token_budget=1024))
     assert miss.routing == "code_index_fallback" and miss.results
     assert calls == ["idget"], "the substring net fires only when exact matching is empty"
+    store.close()
+
+
+def test_fallback_substring_scan_is_per_token_not_global(tmp_path: Path) -> None:
+    """L1 run2 W2-2 regression pin: an exact hit on ONE token must not silence
+    the substring net for the query's other tokens.
+
+    Pre-fix, ``_code_index_results`` skipped the substring stage whenever ANY
+    token had an exact/CI hit, so 'adversarial cache test error detection'
+    answered with only the decoy ``cache`` import and never scanned for
+    ``adversarial``/``test``/``error``/``detection``. Post-fix the skip is per
+    token: the answered token (``Widget``) still costs no scan, the unanswered
+    one does.
+    """
+    service, store = _service(tmp_path)
+    calls: list[str] = []
+    original = store.symbols_containing
+
+    def spy(fragment: str, *, limit: int = 64):  # noqa: ANN001 - test seam
+        calls.append(fragment)
+        return original(fragment, limit=limit)
+
+    store.symbols_containing = spy  # type: ignore[method-assign]
+    response = service.query(QueryRequest(purpose="Widget zzzqqq", token_budget=1024))
+    assert response.routing == "code_index_fallback" and response.results
+    assert calls == ["zzzqqq"], f"only the token without an exact/CI hit may scan, got {calls}"
     store.close()

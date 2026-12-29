@@ -53,7 +53,13 @@ from know_your_context.domain import canonical_json
 from know_your_context.ops.switches import load_switches
 from know_your_context.resolve.name_matcher import NameMatchConfig, NameMatchReport, NameMatchResolver
 from know_your_context.resolve.resolver import BatchReport, ReferenceResolver, ResolverConfig
-from know_your_context.store import EventStore, GraphEdgeRow, SymbolRow, UnresolvedRefRow
+from know_your_context.store import (
+    UNRESOLVED_REF_SELECT,
+    EventStore,
+    GraphEdgeRow,
+    SymbolRow,
+    UnresolvedRefRow,
+)
 
 __all__ = [
     "PASS_CALLBACK_EDGES",
@@ -243,8 +249,14 @@ def _edge_exists(store: EventStore, source: str, target: str, kind: str) -> bool
     if existing is not None:
         return (source, target, kind) in existing
     with store.read() as conn:
+        # Schema v8: endpoints/kinds are interned — the identity is joined
+        # back to the TEXT ``node_id``/``kind`` strings.
         row = conn.execute(
-            "SELECT 1 FROM graph_edges WHERE source = ? AND target = ? AND kind = ? LIMIT 1",
+            "SELECT 1 FROM graph_edges e "
+            "JOIN nodes ns ON e.source_pk = ns.node_pk "
+            "JOIN nodes nt ON e.target_pk = nt.node_pk "
+            "JOIN kinds k ON e.kind_id = k.kind_id "
+            "WHERE ns.node_id = ? AND nt.node_id = ? AND k.kind = ? LIMIT 1",
             (source, target, kind),
         ).fetchone()
     return row is not None
@@ -256,6 +268,20 @@ def _edge_exists(store: EventStore, source: str, target: str, kind: str) -> bool
 #: allows 32766 host parameters on this host's build; 500 stays far below
 #: every historical limit and keeps statements short.
 _IN_QUERY_CHUNK = 500
+
+#: Schema v8 interns path/node/kind, so every symbol read joins the three
+#: interning tables; this is the one projection :func:`_symbol_row` expects.
+_SYMBOL_COLUMNS = (
+    "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col FROM symbols s "
+    "JOIN nodes n ON s.node_pk = n.node_pk "
+    "JOIN kinds k ON s.kind_id = k.kind_id "
+    "JOIN paths p ON s.path_id = p.path_id"
+)
+
+#: Same for ``unresolved_refs`` — v9 interns the provenance marker and derives
+#: the retry tail, so the projection is shared verbatim with the store (one
+#: definition, no drift); the projection is the row shape :func:`_ref_row` reads.
+_REF_COLUMNS = UNRESOLVED_REF_SELECT
 
 
 def _symbol_row(row: sqlite3.Row) -> SymbolRow:
@@ -307,7 +333,7 @@ def _symbols_indexed_by_node(store: EventStore, node_ids: Iterable[str]) -> dict
         for chunk in _chunked_unique(node_ids):
             placeholders = ", ".join("?" for _ in chunk)
             rows = conn.execute(
-                f"SELECT * FROM symbols WHERE node_id IN ({placeholders})",  # nosec B608 -- placeholders are generated '?' marks, values bound
+                f"{_SYMBOL_COLUMNS} WHERE n.node_id IN ({placeholders})",  # nosec B608 -- placeholders are generated '?' marks, values bound
                 chunk,
             ).fetchall()
             for row in rows:
@@ -323,8 +349,8 @@ def _symbols_indexed_by_path(store: EventStore, paths: Iterable[str]) -> dict[st
         for chunk in _chunked_unique(paths):
             placeholders = ", ".join("?" for _ in chunk)
             rows = conn.execute(
-                f"SELECT * FROM symbols WHERE path IN ({placeholders}) "  # nosec B608 -- placeholders are generated '?' marks, values bound
-                "ORDER BY path, line, col, node_id",
+                f"{_SYMBOL_COLUMNS} WHERE p.path IN ({placeholders}) "  # nosec B608 -- placeholders are generated '?' marks, values bound
+                "ORDER BY p.path, s.line, s.col, n.node_id",
                 chunk,
             ).fetchall()
             for row in rows:
@@ -348,9 +374,14 @@ def _outgoing_indexed_by_source(
         for chunk in _chunked_unique(sources):
             source_placeholders = ", ".join("?" for _ in chunk)
             rows = conn.execute(
-                "SELECT edge_id, source, target, kind, line, col, metadata, provenance FROM graph_edges "
-                f"WHERE source IN ({source_placeholders}) AND kind IN ({kind_placeholders}) "  # nosec B608 -- placeholders are generated '?' marks, values bound
-                "ORDER BY source, kind, target, IFNULL(line, -1), IFNULL(col, -1), edge_id",
+                "SELECT e.edge_id, ns.node_id AS source, nt.node_id AS target, k.kind, "
+                "e.line, e.col, e.metadata, e.provenance "
+                "FROM graph_edges e "
+                "JOIN nodes ns ON e.source_pk = ns.node_pk "
+                "JOIN nodes nt ON e.target_pk = nt.node_pk "
+                "JOIN kinds k ON e.kind_id = k.kind_id "
+                f"WHERE ns.node_id IN ({source_placeholders}) AND k.kind IN ({kind_placeholders}) "  # nosec B608 -- placeholders are generated '?' marks, values bound
+                "ORDER BY ns.node_pk, k.kind, nt.node_pk, IFNULL(e.line, -1), IFNULL(e.col, -1), e.edge_id",
                 (*chunk, *kinds),
             ).fetchall()
             for row in rows:
@@ -404,7 +435,12 @@ def _load_existing_edge_keys(store: EventStore, batch_size: int) -> set[tuple[st
     with store.read() as conn:
         while True:
             rows = conn.execute(
-                "SELECT source, target, kind FROM graph_edges ORDER BY source, target, kind LIMIT ? OFFSET ?",
+                "SELECT ns.node_id AS source, nt.node_id AS target, k.kind "
+                "FROM graph_edges e "
+                "JOIN nodes ns ON e.source_pk = ns.node_pk "
+                "JOIN nodes nt ON e.target_pk = nt.node_pk "
+                "JOIN kinds k ON e.kind_id = k.kind_id "
+                "ORDER BY ns.node_id, nt.node_id, k.kind LIMIT ? OFFSET ?",
                 (batch_size, offset),
             ).fetchall()
             if not rows:
@@ -485,8 +521,12 @@ def _run_method_class_containment(store: EventStore, config: SynthesisConfig) ->
     generated_filter = "AND f.generated_hint = 0" if config.skip_generated else ""
     with store.read() as conn:
         methods = conn.execute(
-            "SELECT s.* FROM symbols s JOIN files f ON f.path = s.path "
-            f"WHERE s.kind = 'method' {generated_filter} ORDER BY s.node_id"  # nosec B608 -- generated_filter is a fixed internal fragment
+            "SELECT n.node_id, s.name, p.path, s.line FROM symbols s "
+            "JOIN nodes n ON s.node_pk = n.node_pk "
+            "JOIN kinds k ON s.kind_id = k.kind_id "
+            "JOIN paths p ON s.path_id = p.path_id "
+            "JOIN files f ON f.path = p.path "
+            f"WHERE k.kind = 'method' {generated_filter} ORDER BY n.node_id"  # nosec B608 -- generated_filter is a fixed internal fragment
         ).fetchall()
     for row in methods:
         node_id = str(row["node_id"])
@@ -564,7 +604,12 @@ def _is_descendant(store: EventStore, ancestor: str, node: str, *, cap: int) -> 
 def _run_reexport_chains(store: EventStore, config: SynthesisConfig) -> _Pass:
     result = _Pass(PASS_REEXPORT_CHAINS)
     with store.read() as conn:
-        import_nodes = conn.execute("SELECT node_id FROM symbols WHERE kind = 'import' ORDER BY node_id").fetchall()
+        import_nodes = conn.execute(
+            "SELECT n.node_id FROM symbols s "
+            "JOIN nodes n ON s.node_pk = n.node_pk "
+            "JOIN kinds k ON s.kind_id = k.kind_id "
+            "WHERE k.kind = 'import' ORDER BY n.node_id"
+        ).fetchall()
     for row in import_nodes:
         start = str(row["node_id"])
         result.candidates += 1
@@ -619,9 +664,9 @@ def _run_type_hint_edges(store: EventStore, config: SynthesisConfig) -> _Pass:
     result = _Pass(PASS_TYPE_HINT_EDGES)
     with store.read() as conn:
         rows = conn.execute(
-            "SELECT * FROM unresolved_refs WHERE kind = 'type_hint' AND "
-            "(status = 'pending' OR (status = 'failed' AND failure_reason = 'unknown_ref_kind')) "
-            "ORDER BY first_seen, ref_id"
+            f"{_REF_COLUMNS} WHERE k.kind = 'type_hint' AND "
+            "(r.status = 'pending' OR (r.status = 'failed' AND r.failure_reason = 'unknown_ref_kind')) "
+            "ORDER BY fs.seen, r.ref_id"
         ).fetchall()
     refs = [_ref_row(row) for row in rows]
     result.candidates = len(refs)
@@ -666,7 +711,7 @@ def _run_callback_edges(store: EventStore, config: SynthesisConfig) -> _Pass:
     result = _Pass(PASS_CALLBACK_EDGES)
     with store.read() as conn:
         rows = conn.execute(
-            "SELECT * FROM unresolved_refs WHERE kind = 'function_ref' AND status = 'resolved' ORDER BY ref_id"
+            f"{_REF_COLUMNS} WHERE k.kind = 'function_ref' AND r.status = 'resolved' ORDER BY r.ref_id"
         ).fetchall()
     refs = [_ref_row(row) for row in rows]
     # registrar node -> ordered callback targets (via the resolver-minted edge
@@ -799,8 +844,8 @@ def _run_module_member_calls(store: EventStore, config: SynthesisConfig) -> _Pas
     result = _Pass(PASS_MODULE_MEMBER_CALLS)
     with store.read() as conn:
         rows = conn.execute(
-            "SELECT * FROM unresolved_refs WHERE kind = 'calls' AND status = 'failed' "
-            "AND failure_reason = 'no_resolution' ORDER BY first_seen, ref_id"
+            f"{_REF_COLUMNS} WHERE k.kind = 'calls' AND r.status = 'failed' "
+            "AND r.failure_reason = 'no_resolution' ORDER BY fs.seen, r.ref_id"
         ).fetchall()
     refs = [_ref_row(row) for row in rows]
     symbols_by_node = _symbols_indexed_by_node(store, (ref.source_node_id for ref in refs))
@@ -850,7 +895,12 @@ def _run_reexport_propagation(store: EventStore, config: SynthesisConfig) -> _Pa
     """
     result = _Pass(PASS_REEXPORT_PROPAGATION)
     with store.read() as conn:
-        import_nodes = conn.execute("SELECT node_id FROM symbols WHERE kind = 'import' ORDER BY node_id").fetchall()
+        import_nodes = conn.execute(
+            "SELECT n.node_id FROM symbols s "
+            "JOIN nodes n ON s.node_pk = n.node_pk "
+            "JOIN kinds k ON s.kind_id = k.kind_id "
+            "WHERE k.kind = 'import' ORDER BY n.node_id"
+        ).fetchall()
     for row in import_nodes:
         start = str(row["node_id"])
         outgoing = store.outgoing_edges(start, kinds=("imports",))
@@ -906,7 +956,12 @@ def _run_dependency_injection(store: EventStore, config: SynthesisConfig) -> _Pa
     """
     result = _Pass(PASS_DEPENDENCY_INJECTION)
     with store.read() as conn:
-        classes = conn.execute("SELECT node_id FROM symbols WHERE kind = 'class' ORDER BY node_id").fetchall()
+        classes = conn.execute(
+            "SELECT n.node_id FROM symbols s "
+            "JOIN nodes n ON s.node_pk = n.node_pk "
+            "JOIN kinds k ON s.kind_id = k.kind_id "
+            "WHERE k.kind = 'class' ORDER BY n.node_id"
+        ).fetchall()
     for row in classes:
         class_id = str(row["node_id"])
         constructors = [
@@ -949,8 +1004,18 @@ def _run_interface_implementation(store: EventStore, config: SynthesisConfig) ->
     """
     result = _Pass(PASS_INTERFACE_IMPLEMENTATION)
     with store.read() as conn:
-        interfaces = conn.execute("SELECT node_id FROM symbols WHERE kind = 'interface' ORDER BY node_id").fetchall()
-        classes = conn.execute("SELECT node_id FROM symbols WHERE kind = 'class' ORDER BY node_id").fetchall()
+        interfaces = conn.execute(
+            "SELECT n.node_id FROM symbols s "
+            "JOIN nodes n ON s.node_pk = n.node_pk "
+            "JOIN kinds k ON s.kind_id = k.kind_id "
+            "WHERE k.kind = 'interface' ORDER BY n.node_id"
+        ).fetchall()
+        classes = conn.execute(
+            "SELECT n.node_id FROM symbols s "
+            "JOIN nodes n ON s.node_pk = n.node_pk "
+            "JOIN kinds k ON s.kind_id = k.kind_id "
+            "WHERE k.kind = 'class' ORDER BY n.node_id"
+        ).fetchall()
     class_methods: dict[str, frozenset[str]] = {}
     for row in classes:
         class_id = str(row["node_id"])
@@ -1002,8 +1067,8 @@ def _run_framework_routes(store: EventStore, config: SynthesisConfig) -> _Pass:
     result = _Pass(PASS_FRAMEWORK_ROUTES)
     with store.read() as conn:
         rows = conn.execute(
-            "SELECT * FROM unresolved_refs WHERE kind = 'calls' AND status = 'failed' "
-            "AND failure_reason = 'no_resolution' ORDER BY first_seen, ref_id"
+            f"{_REF_COLUMNS} WHERE k.kind = 'calls' AND r.status = 'failed' "
+            "AND r.failure_reason = 'no_resolution' ORDER BY fs.seen, r.ref_id"
         ).fetchall()
     refs = [_ref_row(row) for row in rows]
     for ref in refs:
@@ -1058,7 +1123,10 @@ def _run_event_handler_wiring(store: EventStore, config: SynthesisConfig) -> _Pa
     result = _Pass(PASS_EVENT_HANDLER_WIRING)
     with store.read() as conn:
         rows = conn.execute(
-            "SELECT node_id, name, kind FROM symbols WHERE kind IN ('function', 'method') ORDER BY node_id"
+            "SELECT n.node_id, s.name FROM symbols s "
+            "JOIN nodes n ON s.node_pk = n.node_pk "
+            "JOIN kinds k ON s.kind_id = k.kind_id "
+            "WHERE k.kind IN ('function', 'method') ORDER BY n.node_id"
         ).fetchall()
     emitters: dict[str, list[str]] = {}
     handlers: dict[str, list[str]] = {}
@@ -1160,7 +1228,10 @@ def _run_factory_functions(store: EventStore, config: SynthesisConfig) -> _Pass:
     result = _Pass(PASS_FACTORY_FUNCTIONS)
     with store.read() as conn:
         rows = conn.execute(
-            "SELECT node_id, name FROM symbols WHERE kind IN ('function', 'method') ORDER BY node_id"
+            "SELECT n.node_id, s.name FROM symbols s "
+            "JOIN nodes n ON s.node_pk = n.node_pk "
+            "JOIN kinds k ON s.kind_id = k.kind_id "
+            "WHERE k.kind IN ('function', 'method') ORDER BY n.node_id"
         ).fetchall()
     for row in rows:
         type_name = _factory_type_name(str(row["name"]))

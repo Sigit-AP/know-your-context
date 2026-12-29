@@ -1,0 +1,46 @@
+{
+  "task_id": "T-0004-v9-determinism-and-vacuum",
+  "kind": "build",
+  "objective": "Make the L1 store build size deterministic across hash seeds and close the remaining gap to graphify without changing read behaviour.",
+  "scope": [
+    "src/know_your_context/ingest/pipeline.py",
+    "src/know_your_context/store.py",
+    "tests/test_store_v9.py"
+  ],
+  "files_touched": [
+    "src/know_your_context/ingest/pipeline.py",
+    "src/know_your_context/store.py",
+    "tests/test_store_v9.py"
+  ],
+  "dod": [
+    {
+      "id": "D1",
+      "check": "artifact byte size identical across builds and PYTHONHASHSEED values",
+      "command": "for s in 0 1 12345 0 7; do PYTHONHASHSEED=$s python -m know_your_context --store <d>/kyc.sqlite3 ingest-directory input --max-files 1024; stat -c%s <d>/kyc.sqlite3; done",
+      "evidence": "729,088 B for all five builds; independent parent rebuild at seeds 0 and 7 also 729,088 B",
+      "status": "pass"
+    },
+    {
+      "id": "D2",
+      "check": "artifact at or below the graphify reference of 773,363 B",
+      "command": "stat -c%s <dir>/kyc.sqlite3",
+      "evidence": "729,088 B vs graphify 773,363 B = -44,275 B (-5.72%); gate T1 892,928 B cleared",
+      "status": "pass"
+    },
+    {
+      "id": "D3",
+      "check": "read behaviour unchanged versus the pre-change build",
+      "command": ".venv/bin/pytest -q tests/test_store_v9.py",
+      "evidence": "25 passed, exit 0; 1,121 unresolved_refs, 927 failed, 45 files, 2,607 symbols, 2,750 edges and the canonical receipt digest all identical",
+      "status": "pass"
+    },
+    {
+      "id": "D4",
+      "check": "residual non-determinism stated rather than hidden",
+      "command": "dbstat diff across seeds",
+      "evidence": "9 of 178 pages differ, all audit-ledger pages (timestamps + uuid4); knowledge pages byte-identical",
+      "status": "pass"
+    }
+  ],
+  "ledger_entries": ["L-012", "L-013"]
+}

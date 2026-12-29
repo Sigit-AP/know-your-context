@@ -1,0 +1,51 @@
+{
+  "pinned_from": "docs/frameworks/records/decision-next-step.json",
+  "tool": "tools/professional_vote.py",
+  "comment": "Regression pin for the Finish #2 next-step vote. tests/test_vote_regression.py re-runs the engine over pinned_from and asserts selection plus every score at 2dp. If an edit to the decision file, the voters, the weights or the engine's arithmetic moves any of these numbers, that test must fail: the result was an auditable claim, not a printout.",
+  "bar": 90.0,
+  "selection": "A: close L1 canonically (all opponents, incl codegraph)",
+  "expected_results": [
+    {
+      "option": "A: close L1 canonically (all opponents, incl codegraph)",
+      "score": 92.35,
+      "qualified": true,
+      "vetoes": []
+    },
+    {
+      "option": "C: run L3-L6 on a rented cloud host",
+      "score": 71.05,
+      "qualified": false,
+      "vetoes": []
+    },
+    {
+      "option": "B: obtain a larger host, then run L3-L6",
+      "score": 59.4,
+      "qualified": false,
+      "vetoes": []
+    },
+    {
+      "option": "E: keep both corpora, report per-corpus verdicts",
+      "score": 58.41,
+      "qualified": false,
+      "vetoes": [
+        "bench:evidence_integrity=52",
+        "arch:evidence_integrity=50",
+        "pm:evidence_integrity=45",
+        "audit:evidence_integrity=48",
+        "eng:evidence_integrity=50"
+      ]
+    },
+    {
+      "option": "D: lower the L3-L6 contract thresholds to fit this host",
+      "score": 40.52,
+      "qualified": false,
+      "vetoes": [
+        "bench:evidence_integrity=5",
+        "arch:evidence_integrity=5",
+        "pm:evidence_integrity=2",
+        "audit:evidence_integrity=2",
+        "eng:evidence_integrity=2"
+      ]
+    }
+  ]
+}

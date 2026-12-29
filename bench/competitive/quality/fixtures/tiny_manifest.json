@@ -1,0 +1,17 @@
+{
+  "schema": "competitive-quality-query-manifest.v1",
+  "level": "L1",
+  "corpus": {"id": "tiny-quality-fixture", "sha256": "test-input-only"},
+  "comparison": {
+    "mode": "equal-level",
+    "competitors": ["graphify", "codegraph"],
+    "ledger_paths": {"graphify": "results/graphify.jsonl", "codegraph": "results/codegraph.jsonl"}
+  },
+  "queries": [
+    {"id": "q-ambiguous", "intent": "ambiguous", "query": "target", "expected": {"label": "ambiguous", "answer_ids": ["sym:a", "sym:b"]}},
+    {"id": "q-cross-file", "intent": "cross_file", "query": "target", "expected": {"label": "relevant", "answer_ids": ["file:b.py::target"]}},
+    {"id": "q-exact", "intent": "exact_symbol", "query": "target", "expected": {"label": "relevant", "answer_ids": ["file:a.py::target"]}},
+    {"id": "q-negative", "intent": "negative", "query": "does-not-exist", "expected": {"label": "not_relevant", "answer_ids": []}},
+    {"id": "q-nonascii", "intent": "non_ascii", "query": "café", "expected": {"label": "relevant", "answer_ids": ["file:unicode.py::café"]}}
+  ]
+}

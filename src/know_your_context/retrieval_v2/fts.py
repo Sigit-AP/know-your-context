@@ -1,11 +1,12 @@
 """FTS5 index management for retrieval v2 (wave W4).
 
 The full-text index is a module-owned virtual table
-(``retrieval_v2_symbols_fts``) — an external-content FTS5 view over the
-frozen v3 ``symbols`` table (columns ``name``, ``kind``, ``path``). The
-store schema is not touched; the index lives next to it and can be
-dropped/rebuilt at any time (RESEARCH-QUERY §2.1 channel 1, MASTER-PLAN
-pillar 4).
+(``retrieval_v2_symbols_fts``) — a contentless-delete FTS5 table over the
+v8 interned ``symbols`` schema. The indexed text (``name``, ``kind``,
+``path``) is materialised into the FTS table at build time via JOINs
+against ``kinds`` and ``paths``; the store schema is not touched and the
+index can be dropped/rebuilt at any time (RESEARCH-QUERY §2.1 channel 1,
+MASTER-PLAN pillar 4).
 
 Freshness (TASK2 WS-B Q1): event-driven via the v6 ``symbols_watch``
 counter — one O(1) read of a trigger-maintained row that moves on ANY
@@ -80,8 +81,11 @@ def build_fts_query(terms: tuple[str, ...]) -> str:
 
 def _fingerprint(conn: sqlite3.Connection) -> str:
     row = conn.execute(
-        "SELECT count(*), IFNULL(sum(length(node_id) + length(name) + length(kind) + length(path)"
-        " + abs(line) + abs(col)), 0) FROM symbols"
+        "SELECT count(*), IFNULL(sum(length(s.name) + length(k.kind) + length(p.path)"
+        " + abs(s.line) + abs(s.col)), 0) "
+        "FROM symbols s "
+        "JOIN kinds k ON s.kind_id = k.kind_id "
+        "JOIN paths p ON s.path_id = p.path_id"
     ).fetchone()
     return f"{int(row[0])}:{int(row[1])}"
 
@@ -111,9 +115,13 @@ def _write_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
 def _ensure_schema(conn: sqlite3.Connection) -> None:
     if not fts_available(conn):
         raise FtsUnavailableError("this SQLite build lacks FTS5; retrieval v2 search is unavailable")
+    # contentless-delete: the FTS table stores the indexed text itself (no
+    # external content table), so it works over the v8 interned schema where
+    # symbols carries kind_id/path_id instead of kind/path. The rowid is the
+    # symbols.node_pk integer primary key.
     conn.execute(
         f"CREATE VIRTUAL TABLE IF NOT EXISTS {FTS_TABLE} "
-        f"USING fts5(name, kind, path, content='symbols', content_rowid='rowid')"
+        f"USING fts5(name, kind, path, content='', contentless_delete=1)"
     )
     conn.execute(f"CREATE TABLE IF NOT EXISTS {META_TABLE} (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
 
@@ -148,9 +156,17 @@ def rebuild_fts_index(store: EventStore) -> int:
             # shape the store recipe applies at open (SUB-134).
             conn.execute(f"PRAGMA cache_size = {-cache_kib}")
         _ensure_schema(conn)
-        # external-content tables reject raw DELETE; the FTS5 'rebuild'
-        # command atomically clears the index and repopulates from symbols
-        conn.execute(f"INSERT INTO {FTS_TABLE}({FTS_TABLE}) VALUES('rebuild')")  # nosec B608 -- module-owned constant table name
+        # Clear the FTS table. A contentless-delete FTS5 table supports a
+        # plain DELETE (it removes every row from the index).
+        conn.execute(f"DELETE FROM {FTS_TABLE}")  # nosec B608 -- module-owned constant table name
+        # Repopulate from the v8 interned schema via JOINs.
+        conn.execute(
+            f"INSERT INTO {FTS_TABLE}(rowid, name, kind, path) "
+            f"SELECT s.node_pk, s.name, k.kind, p.path "
+            f"FROM symbols s "
+            f"JOIN kinds k ON s.kind_id = k.kind_id "
+            f"JOIN paths p ON s.path_id = p.path_id"
+        )
         count = int(conn.execute("SELECT count(*) FROM symbols").fetchone()[0])
         _write_meta(conn, "fingerprint", _fingerprint(conn))
         _write_meta(conn, "watch_seq", str(_watch_seq(conn)))

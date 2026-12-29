@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from _graph_views import edge_rows
 from know_your_context.graph_model import CORE_EDGE_KINDS, SYMMETRIC_EDGE_KINDS, is_edge_kind
 from know_your_context.store import EventStore
 
@@ -54,9 +55,7 @@ def test_edge_round_trips_through_store(store, case) -> None:
     inserted = store.add_graph_edge(case["source"], case["target"], case["kind"], provenance="fixture:edge-kinds")
     assert inserted is True
     with store.read() as conn:
-        rows = conn.execute(
-            "SELECT source, target, kind, provenance FROM graph_edges WHERE kind = ?", (case["kind"],)
-        ).fetchall()
+        rows = edge_rows(conn, where="k.kind = ?", params=(case["kind"],))
     assert len(rows) == 1
     row = rows[0]
     assert str(row["provenance"]) == "fixture:edge-kinds"
@@ -78,7 +77,7 @@ def test_bridges_store_as_given_at_store_level(store) -> None:
     registered symmetric (the contract the corpus pins here)."""
     store.add_graph_edge("n:zzz", "n:aaa", "bridges", provenance="fixture:edge-kinds")
     with store.read() as conn:
-        row = conn.execute("SELECT source, target FROM graph_edges WHERE kind = 'bridges'").fetchone()
+        row = edge_rows(conn, where="k.kind = 'bridges'")[0]
     assert (str(row["source"]), str(row["target"])) == ("n:zzz", "n:aaa")
     assert "bridges" in SYMMETRIC_EDGE_KINDS
 

@@ -47,8 +47,6 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from pypdf import PdfReader
-
 from know_your_context.domain import PrimaryDomain, canonical_json
 from know_your_context.graph_model import (
     CoreNodeKind,
@@ -707,19 +705,27 @@ def _extract_plaintext(path: str, source: str, config: ChunkingConfig) -> Docume
 # ------------------------------------------------------------------------ pdf
 
 
-def _extract_pdf(path: str, data: bytes, config: ChunkingConfig) -> DocumentExtractionResult:
+def _open_pdf(path: str, data: bytes) -> Any:
+    """Parse + decrypt *data*; pypdf's error family becomes typed failures."""
+    from pypdf import PdfReader  # deferred: markdown/text corpora never pay pypdf+cryptography
     try:
         reader = PdfReader(io.BytesIO(data))
         encrypted = bool(reader.is_encrypted)
     except Exception as error:  # pypdf raises a family of parse errors
         raise PdfParseError(path, str(error) or type(error).__name__) from error
-    if encrypted:
-        try:
-            outcome = reader.decrypt("")
-        except Exception as error:
-            raise PdfParseError(path, str(error) or type(error).__name__) from error
-        if not outcome:
-            raise PdfEncryptedError(path)
+    if not encrypted:
+        return reader
+    try:
+        outcome = reader.decrypt("")
+    except Exception as error:
+        raise PdfParseError(path, str(error) or type(error).__name__) from error
+    if not outcome:
+        raise PdfEncryptedError(path)
+    return reader
+
+
+def _extract_pdf(path: str, data: bytes, config: ChunkingConfig) -> DocumentExtractionResult:
+    reader = _open_pdf(path, data)
     try:
         page_texts = [(page.extract_text() or "") for page in reader.pages]
     except Exception as error:

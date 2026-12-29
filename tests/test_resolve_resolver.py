@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from _graph_views import edge_rows
 from know_your_context.resolve import (
     RESOLVER_VERSION,
     BatchReport,
@@ -69,11 +70,9 @@ def add_ref(
     kind: str = "calls",
     *,
     source: str = BASE,
-    name_tail: str | None = None,
 ) -> int:
-    return store.insert_unresolved_ref(
-        source_node_id=source, target_name=target, kind=kind, name_tail=name_tail, first_seen=SEEN
-    )
+    """Park a ref; schema v9 derives its tail from ``(kind, target)``."""
+    return store.insert_unresolved_ref(source_node_id=source, target_name=target, kind=kind, first_seen=SEEN)
 
 
 def base_source(store: EventStore, path: str = "pkg/main.py", language: str = "python") -> None:
@@ -87,12 +86,7 @@ def resolve(store: EventStore, **kwargs: object) -> BatchReport:
 
 def all_edges(store: EventStore) -> list[tuple[object, ...]]:
     with store.read() as conn:
-        return [
-            tuple(row)
-            for row in conn.execute(
-                "SELECT source, target, kind, line, col, metadata, provenance FROM graph_edges ORDER BY edge_id"
-            )
-        ]
+        return [tuple(row) for row in edge_rows(conn)]
 
 
 def ref_dumps(store: EventStore) -> list[tuple[object, ...]]:
@@ -707,18 +701,22 @@ class TestEdgeOrder:
         resolve(store)
         assert [edge[1] for edge in all_edges(store)] == ["function:t1", "function:t2", "function:t3"]
 
-    def test_name_tail_override_respected(self, store: EventStore) -> None:
+    def test_name_tail_tier_binds_a_dotted_target(self, store: EventStore) -> None:
+        """A ref whose *derived* tail names a symbol (target differs) resolves
+        through the tail tier, not exact (v9 derives the tail, never stores it)."""
         base_source(store)
         add_symbol(store, "function:tgt", "helper", "pkg/other.py")
-        ref_id = add_ref(store, "weird", "calls", name_tail="helper")
+        ref_id = add_ref(store, "pkg.helper", "calls")
         outcome = outcome_of(resolve(store), ref_id)
         assert outcome.status == "resolved"
         assert outcome.strategy == "name_tail"
 
-    def test_empty_tail_override_skips_tail_tier(self, store: EventStore) -> None:
+    def test_empty_derived_tail_skips_tail_tier(self, store: EventStore) -> None:
+        """A trailing-dot target derives the empty tail; the tail tier must be
+        skipped (never scanning every symbol) while exact still resolves."""
         base_source(store)
-        add_symbol(store, "function:tgt", "weird", "pkg/other.py")
-        ref_id = add_ref(store, "weird", "calls", name_tail="")
+        add_symbol(store, "function:tgt", "pkg.", "pkg/other.py")
+        ref_id = add_ref(store, "pkg.", "calls")
         # exact still resolves; the tail tier is skipped, never failing
         outcome = outcome_of(resolve(store), ref_id)
         assert outcome.status == "resolved"

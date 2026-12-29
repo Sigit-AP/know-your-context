@@ -1,0 +1,59 @@
+{
+  "decision": "Aggregate candidate lexical scores per file and emit one node per file, at the shipped 128-node seed budget",
+  "date": "2026-11-30",
+  "timestamp_utc": "2026-11-30T03:53:04Z",
+  "recorded_before_code_change": true,
+  "plan": "docs/plans/LEVEL-LOOP-V4.md §3 (steps 2-4) and §5",
+  "lever": "H (per-file score aggregation), unregistered probe from docs/institutional/candidate-generation-cycle2.md §4.1",
+  "good": {
+    "score": 64.0,
+    "items": [
+      "Reorders using evidence the response already holds: the same admitted candidate set, ranked by the SUM of its nodes' idf scores per file instead of the file's first-occurrence node position",
+      "Measured on 5 instances that were all run-1 misses: recall@10 0.000 -> 0.400, MRR@10 0.000 -> 0.300, mean response tokens 7,067 -> 4,668 (-34.0%), median latency 27.0 -> 21.0 ms, max latency 58.1 -> 47.7 ms",
+      "Zero artifact bytes: scores already live in the index; nothing is written, no schema change, no threshold moved",
+      "A file supported by nine mediocre hits (requests) finally outranks a file supported by one good one; that is the mechanism the shipped first-occurrence collapse discards"
+    ]
+  },
+  "bad": {
+    "score": 45.0,
+    "items": [
+      "Ranking changes for EVERY query, not only the file-localization ones: RepoBench MRR@10 (0.3535, three-way tie) and the L1 SWE-bench pairs (0.2004 vs graphify 0.3765) must both be re-measured; the 5-instance subset cannot speak for either",
+      "One node per file hides multi-symbol context: a file whose answer is the SECOND-best symbol emits the best one instead, so symbol-level consumers lose the sibling they used to get",
+      "If the aggregation drops responses, Recall@10 - the only Holm-significant cell the product holds (L-017) - is the metric most exposed",
+      "The 5 successes were all converted misses: the subset is a worst-case selection, so +0.400 recall is an upper bound on a full segment, not an estimate of it"
+    ]
+  },
+  "net": 19.0,
+  "reversible": true,
+  "reversibility_note": "Query-time ordering in one function, no persisted state, no artifact bytes; revert is a one-hunk restore",
+  "evidence": {
+    "prototype": "scratch/candidate-proto/probe.py variant H_agg_cap128 (gate on, seed_cap on, file_agg on)",
+    "report": "docs/institutional/candidate-generation-cycle2.md §4.2-§4.5",
+    "fidelity": "variant A reproduced run 1's recorded top-10 10/10 identical on all 5 instances (check_fidelity.py)",
+    "instances": ["pallets/flask", "psf/requests", "mwaskom/seaborn", "pydata/xarray", "sphinx-doc/sphinx"],
+    "before_after_pooled": {
+      "recall_at_10": [0.0, 0.4],
+      "mrr_at_10": [0.0, 0.3],
+      "mean_tokens": [7067, 4668],
+      "median_latency_ms": [27.0, 21.0],
+      "max_latency_ms": [58.1, 47.7],
+      "truncated": ["0/5", "0/5"],
+      "artifact_bytes_delta": 0
+    }
+  },
+  "kill_criterion": "Reported as a trade-off, not as a win, unless the 36-instance run shows MRR@10 up by >= 0.10 on the paired pairs with no RepoBench MRR@10 drop greater than 0.01 on the existing measured rows. This record does NOT license a benchmark claim of any kind: no 36-instance number exists yet.",
+  "scope_of_the_change": [
+    "src/know_your_context/service.py::KnowledgeService._ordered_candidates (ordering/collapse step)",
+    "src/know_your_context/service.py::KnowledgeService._query (trim loop cost defect: skip when the payload already fits, binary-search the prefix otherwise)",
+    "new tests, one institutional doc, this record"
+  ],
+  "out_of_scope": [
+    "max_nodes / max_edges / max_refs unchanged (L-021 constants stay)",
+    "the primary-root gate at service.py is untouched (measured inert: 0 blocked hits)",
+    "no schema change, no artifact change, no threshold change, no commit, no benchmark run"
+  ],
+  "consequences": {
+    "if_the_gain_holds": "H becomes the cycle-3 candidate and is measured on the full 36-instance segment before any claim",
+    "if_the_gain_does_not_hold": "record as a lesson: ordering-only levers sized inside the measure's MDE (L-017) stay rejected, and the axis closes with H listed as measured-and-reverted"
+  }
+}

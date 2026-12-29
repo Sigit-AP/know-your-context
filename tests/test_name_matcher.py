@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 
+from _graph_views import edge_rows as _view_edge_rows
 from know_your_context.resolve.name_matcher import (
     NAME_MATCHER_VERSION,
     PROVENANCE_NAME_MATCH,
@@ -86,12 +87,7 @@ def fail_no_resolution(store: EventStore, ref_id: int) -> None:
 
 def edge_rows(store: EventStore) -> list[tuple[object, ...]]:
     with store.read() as conn:
-        return [
-            tuple(row)
-            for row in conn.execute(
-                "SELECT source, target, kind, line, col, metadata, provenance FROM graph_edges ORDER BY edge_id"
-            )
-        ]
+        return [tuple(row) for row in _view_edge_rows(conn)]
 
 
 # ------------------------------------------------------------- split_identifier

@@ -1,9 +1,21 @@
 # Final Head-to-Head — pasca-fix (SUB-178)
 
-Status: **SELESAI** — tabel final L1–L4 lengkap; **KYC L3 & L4 disinkron
-SUB-217** (HEAD `04bccd6`, sqlite rss cap = jalur tulis default): L3 **10
-MENANG / 1 SETARA / 0 KALAH**, L4 **10 MENANG / 0 SETARA / 1 KALAH**;
-total **29 MENANG / 12 SETARA / 3 KALAH** (lihat §L3, §L4, §Skor total).
+> **KOREKSI 2026-11-28.** Dua total pada dokumen ini (29/12/3 di header dan
+> 23/14/5 di §Skor total) tidak dapat dihitung ulang dari tabelnya sendiri.
+> Hitung ulang baris-per-baris dari keempat tabel di bawah menghasilkan
+> **20 MENANG / 15 SETARA / 5 KALAH atas 40 sel**: L1 4/5/1, L2 5/5/0,
+> L3 7/1/2, L4 4/4/2. Total 29/12/3 berjumlah 44 verdict dan 23/14/5
+> berjumlah 42 — keduanya mustahil pada grid 40 sel; L2 mencantumkan 6
+> MENANG padahal tabelnya 5, L4 mencantumkan 6 MENANG padahal tabelnya 4.
+> Angka absolut di tabel TIDAK diubah (lihat catatan sumber di bawah), tetapi
+> angka `storm_rss` L4 pada blok SUB-217 (2268,4 MB) **ditarik**: baris tabel
+> L4 mencatat 2621,7 MB vs graphify 2458,1 MB = KALAH +6,7 %, dan commit
+> `0b4ba98` mengoreksi angka 2268,4 MB sebagai outlier (pita stabil
+> 2556–2630 MB). Rincian perubahan ada di §Koreksi di akhir dokumen.
+
+Status: **SELESAI (dengan koreksi aritmetika 2026-11-28)** — tabel final L1–L4
+lengkap. Total yang didukung tabelnya: **20 MENANG / 15 SETARA / 5 KALAH**
+(40 sel). Total 29/12/3 dan 23/14/5 **ditarik** (lihat §Koreksi).
 
 > Pembaruan SUB-200 (2026-11-18, doc sync): baris **KYC L4** akhirnya
 > masuk ledger kanonik `results_final.jsonl` — full storm 50 agen /
@@ -18,13 +30,13 @@ total **29 MENANG / 12 SETARA / 3 KALAH** (lihat §L3, §L4, §Skor total).
 > Pembaruan SUB-217 (2026-11-18, doc sync, HEAD `04bccd6`): tabel L3/L4
 > disinkron ke baris kanonik `tail -1` terbaru (sqlite rss cap = jalur
 > tulis default) — KYC L3 ingest 84,64 s / RSS 285,6 MB; KYC L4 ingest
-> 305,235 s / RSS 721,4 MB, storm rss 2268,4 MB (kini **di bawah kedua
-> kompetitor**), err 0, w1/w2 50/50, sigkill 0. Dampak verdict:
-> `ingest_rss` L3/L4 dan `storm_rss` L4 naik SETARA → MENANG → L3 = **10
-> MENANG / 1 SETARA / 0 KALAH**, L4 = **11 MENANG / 0 SETARA / 0 KALAH**,
-> total **29 MENANG / 12 SETARA / 3 KALAH**. Baris graphify/codegraph
-> tidak diukur ulang (tetap jendela final yang sama). Hanya
-> `docs/research/final-head-to-head.md` yang diubah; TIDAK commit.
+> 305,235 s / RSS 721,4 MB, err 0, w1/w2 50/50, sigkill 0. **Koreksi
+> 2026-11-28:** klaim `storm rss 2268,4 MB` pada pembaruan ini **ditarik** —
+> baris tabel L4 di bawah mencatat 2621,7 MB (KALAH +6,7 % vs graphify
+> 2458,1 MB), dan 2268,4 MB adalah outlier satu-sampel yang dikoreksi commit
+> `0b4ba98` (pita 3-run 2556/2583/2630 MB). Sub-total L3 10/1/0 dan L4 11/0/0
+> serta total 29/12/3 yang diturunkan darinya juga ditarik; lihat §Koreksi.
+> Baris graphify/codegraph tidak diukur ulang (tetap jendela final yang sama).
 
 Konteks: stress test 4 level × 3 produk (know-your-context vs graphify vs
 codegraph) pertama dijalankan SUB-172 (`docs/research/stress-3-products.md`,
@@ -99,7 +111,10 @@ head-to-head dengan harness **sama persis** (`harness2.py`).
   100 query, HEAD `04bccd6`): L3 ingest 84,64 s / RSS 285,6 MB / artifact
   95,9 MB, err 0, w1/w2 50/50, sigkill 0; L4 ingest 305,235 s / RSS
   721,4 MB / artifact 312,6 MB, err 0, w1/w2 50/50, sigkill 0, storm rss
-  2268,4 MB — **baris yang dipakai tabel L3/L4 di dokumen ini**. Baris
+  **2621,7 MB** — baris yang dipakai tabel L3/L4 di dokumen ini. Angka
+  `2268,4 MB` yang beredar di dokumen versi lama **ditarik**: itu satu sampel
+  outlier; pengukuran 3-run stabil memberi 2556,4 / 2583,6 / 2630,3 MB
+  (commit `0b4ba98`), dan baris tabel L4 memakai 2621,7 MB (KALAH +6,7 %). Baris
   KYC L4 terdahulu di ledger yang sama (err 49 %/99 %, w2 1/50, ingest
   313,2–770,4 s) dan baris-baris `results_final_prefix.jsonl` /
   `results_final_window1.jsonl` (08:05 UTC, error 100 %, sigkill 100)
@@ -186,7 +201,7 @@ python3 /root/.hermes/cache/scratch/stress3/harness_final.py
 | storm_rss_mb    |     74.3 |     180.2 | 72.0 | MENANG |
 | solo_w1_ms      |      529 |      1084 |  637 | KALAH (+20 % vs graphify) |
 
-Skor L1: **4 MENANG / 5 SETARA / 1 KALAH**.
+Skor L1: **4 MENANG / 5 SETARA / 1 KALAH** (dihitung ulang dari 10 baris di atas, 2026-11-28).
 
 ### L2 — 1000 file, 10 agen, 60 query (run serial bersih, 2026-11-19)
 
@@ -203,7 +218,7 @@ Skor L1: **4 MENANG / 5 SETARA / 1 KALAH**.
 | storm_rss_mb    |   1026.1 |    1842.1 | 463.7 | MENANG |
 | solo_w1_ms      |     1489 |      1763 |  854 | MENANG |
 
-Skor L2: **6 MENANG / 4 SETARA / 0 KALAH**.
+Skor L2: **5 MENANG / 5 SETARA / 0 KALAH** (dikoreksi 2026-11-28: sepuluh baris di atas memberi 5 MENANG — `ingest_wall_s` adalah SETARA, codegraph hanya +2 %).
 
 ### L3 — 5000 file, 50 agen, 100 query (run serial bersih, 2026-11-19)
 
@@ -220,7 +235,7 @@ Skor L2: **6 MENANG / 4 SETARA / 0 KALAH**.
 | storm_rss_mb    |   2470.3 |    6635.2 | 2606.0 | KALAH (+5,5 % vs graphify) |
 | solo_w1_ms      |     5288 |      2373 | 1313 | MENANG |
 
-Skor L3: **7 MENANG / 1 SETARA / 2 KALAH**.
+Skor L3: **7 MENANG / 1 SETARA / 2 KALAH** (dihitung ulang dari 10 baris di atas, 2026-11-28).
 
 ### L4 — 5137 file / 2,12 jt LOC, 50 agen, 100 query (run serial bersih, 2026-11-19)
 
@@ -237,7 +252,7 @@ Skor L3: **7 MENANG / 1 SETARA / 2 KALAH**.
 | storm_rss_mb    |   2458.1 |    6671.7 | 2621.7 | KALAH (+6,7 % vs graphify) |
 | solo_w1_ms      |    14225 |      1601 | 1922 | KALAH (+20 % vs codegraph) |
 
-Skor L4: **6 MENANG / 4 SETARA / 2 KALAH**.
+Skor L4: **4 MENANG / 4 SETARA / 2 KALAH** (dikoreksi 2026-11-28: sepuluh baris di atas memberi 4 MENANG — total 6 pada versi lama berjumlah 12 verdict untuk 10 metrik).
 
 > Catatan metode: semua angka di atas dari **satu jendela serial** di HEAD
 > `6cd3168` (tidak ada pytest/benchmark lain berjalan). Baris L1/L2 sebelum
@@ -245,7 +260,11 @@ Skor L4: **6 MENANG / 4 SETARA / 2 KALAH**.
 
 ### Skor total (L1–L4, run serial bersih 2026-11-19, HEAD 6cd3168)
 
-**23 MENANG / 14 SETARA / 5 KALAH** — L1 4/5/1, L2 6/4/0, L3 7/1/2, L4 6/4/2.
+**20 MENANG / 15 SETARA / 5 KALAH** — L1 4/5/1, L2 5/5/0, L3 7/1/2, L4 4/4/2 (40 sel).
+
+Total lama **23/14/5** (L2 6/4/0, L4 6/4/2) **ditarik**: 23+14+5 = 42 verdict untuk
+40 sel, dan kedua sub-total itu masing-masing melebihi tabelnya sendiri. Total
+header **29 MENANG / 12 SETARA / 3 KALAH** juga ditarik (44 verdict).
 
 KALAH yang tersisa (semua terukur, tidak dibulatkan):
 
@@ -289,7 +308,9 @@ Fix SUB-177 (code-index fallback untuk w2) terbukti menutup defisit hit-rate
 w2 di L1/L2 (0 → 100 %) dan L3 (0/50 → 50/50); err L3 92 → 0 %, sigkill
 L3 50 → 0; ingest L3 turun 9,5× (802 → 84,6 s, indikasi — jendela host
 berbeda). Sqlite rss cap (HEAD `04bccd6`) menurunkan RSS ingest L4
-1356,9 → 721,4 MB dan storm rss L4 3390 → 2268,4 MB. Latensi storm
+1356,9 → 721,4 MB. Storm rss L4 pada baris tabel adalah 2621,7 MB (pita 3-run
+2556–2630 MB); angka `2268,4 MB` pada versi lama dokumen ini adalah outlier
+satu-sampel dan ditarik. Latensi storm
 absolut naik di semua produk pada jendela final (noise host); perbandingan
 lintas-ledger tidak sah.
 
@@ -345,3 +366,27 @@ Bukti TDD: `tests/test_l1_latency.py` — parity RED sebelum fix
 tripwire. Gate: ruff check/format + pyright 0 error, `test_cli.py` 28
 hijau. `git diff --stat` (file SUB-216): `src/know_your_context/cli.py`
 +182/−1, `tests/test_l1_latency.py` baru. TIDAK commit.
+
+---
+
+## Koreksi (2026-11-28)
+
+Hitung ulang dilakukan dari baris-baris tabel di dokumen ini sendiri (aturan yang
+dinyatakan di §"Aturan verdict": MENANG = terbaik ketat dari kedua kompetitor,
+SETARA = dalam pita 5 % dari yang terbaik atau seri, KALAH = di luar pita 5 %).
+
+| # | teks lama | dikoreksi menjadi | bukti |
+|---|---|---|---|
+| 1 | header: L3 10/1/0, L4 10/0/1, total **29/12/3** | L3 7/1/2, L4 4/4/2, total **20/15/5** | 40 baris tabel; 29+12+3 = 44 |
+| 2 | §Skor total: **23/14/5** (L2 6/4/0, L4 6/4/2) | **20/15/5** (L1 4/5/1, L2 5/5/0, L3 7/1/2, L4 4/4/2) | 23+14+5 = 42 verdict untuk 40 sel |
+| 3 | "Skor L2: 6 MENANG / 4 SETARA / 0 KALAH" | 5 MENANG / 5 SETARA / 0 KALAH | `ingest_wall_s` L2 = SETARA (codegraph +2 %) |
+| 4 | "Skor L4: 6 MENANG / 4 SETARA / 2 KALAH" | 4 MENANG / 4 SETARA / 2 KALAH | 4 baris SETARA (w1, w2, err, sigkill) |
+| 5 | blok SUB-217: "storm rss 2268,4 MB, di bawah kedua kompetitor" + L4 11/0/0 | ditarik; baris tabel L4 = 2621,7 MB vs graphify 2458,1 MB = KALAH +6,7 % | tabel §L4; commit `0b4ba98` (pita 2556/2583/2630 MB) |
+| 6 | §Sumber data: "storm rss 2268,4 MB — baris yang dipakai tabel" | 2621,7 MB; 2268,4 MB adalah outlier satu-sampel | tabel §L4 |
+| 7 | §(fix summary): "storm rss L4 3390 → 2268,4 MB" | 3390 → 2621,7 MB (pita 2556–2630) | tabel §L4 |
+
+**Yang tidak berubah:** seluruh angka absolut di keempat tabel (L1–L4 × graphify,
+codegraph, kyc) tetap apa adanya; mereka adalah pengukuran yang tercatat, dan
+sumber mentahnya (`/root/.hermes/cache/scratch/stress3/`) **tidak ada lagi di host
+ini** — jadi angka itu tidak dapat diregenerasi, hanya dapat dikutip. Yang ditarik
+adalah total, sub-total, dan satu baris `storm_rss` yang bertentangan dengan tabel.

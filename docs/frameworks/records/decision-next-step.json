@@ -1,0 +1,297 @@
+{
+  "decision": "Which next step maximises verified progress toward Finish #2, given the measured host ceiling of 2 vCPU / 3.82 GiB?",
+  "bar": 90.0,
+  "criteria": {
+    "progress_yield": {
+      "weight": 0.25,
+      "description": "How much of the Finish #2 evidence requirement this step actually closes."
+    },
+    "evidence_integrity": {
+      "weight": 0.25,
+      "description": "Whether the result can be independently reproduced and audited.",
+      "veto": true,
+      "veto_below": 60
+    },
+    "feasibility_here": {
+      "weight": 0.2,
+      "description": "Can it be executed on the measured host without inventing capacity."
+    },
+    "future_leverage": {
+      "weight": 0.15,
+      "description": "Whether the work still counts at L3-L6 on a larger host."
+    },
+    "cost_time": {
+      "weight": 0.15,
+      "description": "Cost and elapsed time to reach the claim, lower cost scoring higher."
+    }
+  },
+  "voters": [
+    {
+      "id": "bench",
+      "role": "Benchmark scientist",
+      "confidence": 1.2,
+      "weights": {
+        "evidence_integrity": 0.35,
+        "progress_yield": 0.25,
+        "future_leverage": 0.2,
+        "feasibility_here": 0.1,
+        "cost_time": 0.1
+      }
+    },
+    {
+      "id": "arch",
+      "role": "Systems architect",
+      "confidence": 1.1,
+      "weights": {
+        "feasibility_here": 0.35,
+        "future_leverage": 0.25,
+        "cost_time": 0.2,
+        "evidence_integrity": 0.1,
+        "progress_yield": 0.1
+      }
+    },
+    {
+      "id": "pm",
+      "role": "Program manager",
+      "confidence": 1.0,
+      "weights": {
+        "progress_yield": 0.4,
+        "cost_time": 0.2,
+        "feasibility_here": 0.2,
+        "evidence_integrity": 0.1,
+        "future_leverage": 0.1
+      }
+    },
+    {
+      "id": "audit",
+      "role": "Independent auditor",
+      "confidence": 1.3,
+      "weights": {
+        "evidence_integrity": 0.45,
+        "progress_yield": 0.2,
+        "feasibility_here": 0.15,
+        "cost_time": 0.1,
+        "future_leverage": 0.1
+      }
+    },
+    {
+      "id": "eng",
+      "role": "Build engineer",
+      "confidence": 1.0,
+      "weights": {
+        "cost_time": 0.3,
+        "feasibility_here": 0.3,
+        "future_leverage": 0.2,
+        "evidence_integrity": 0.1,
+        "progress_yield": 0.1
+      }
+    }
+  ],
+  "options": [
+    {
+      "id": "A: close L1 canonically (all opponents, incl codegraph)",
+      "note": "Reconcile to corpus 225a9f7a (the pinned, verified one), install a supported Node for codegraph, re-run L1 with 3 serial reps, then record L2-L6 as BLOCKED with measured deltas rather than claims.",
+      "scores": {
+        "bench": {
+          "evidence_integrity": {"score": 96, "basis": "corpus 225a9f7a is the pinned digest recomputed from admitted/L1 (100 files / 1,307,413 B / 16,860 LOC); artifacts are byte-stable across seeds after the sorted-interning fix"},
+          "progress_yield": {"score": 90, "basis": "closes one whole level with both opponents measured, which is 1 of the 6 the Finish #2 gate requires"},
+          "future_leverage": {"score": 85, "basis": "same harness and calibration carry to L3-L6 unchanged; only the corpus and host grow"},
+          "feasibility_here": {"score": 98, "basis": "measured on this host: ingest 2.84 s, RSS 65 MB, 60 queries at concurrency 10 in 24.8 s"},
+          "cost_time": {"score": 88, "basis": "hours of compute; no spend; codegraph node install is the only new dependency"}
+        },
+        "arch": {
+          "evidence_integrity": {"score": 92, "basis": "freeze now pins instrument and product separately, and cross-window comparison refuses instead of comparing silently"},
+          "progress_yield": {"score": 88, "basis": "one level fully closed; L2-L6 remain documented blocks, not silent gaps"},
+          "future_leverage": {"score": 86, "basis": "the corpus-selection rule and fair-share allocator transfer directly to L2-L6"},
+          "feasibility_here": {"score": 99, "basis": "first L1 ingest: 64.8 MB, 1.7% of the host's 3,911 MB"},
+          "cost_time": {"score": 90, "basis": "no new infrastructure; single node package for the third opponent"}
+        },
+        "pm": {
+          "evidence_integrity": {"score": 95, "basis": "independent G14 review returned PASS with zero divergence on all six medians"},
+          "progress_yield": {"score": 92, "basis": "turns 'unverifiable' L1 into a signed verdict; remaining levels get named blockers with measured shortfalls"},
+          "future_leverage": {"score": 82, "basis": "unblocks the release narrative that L2-L6 then extends"},
+          "feasibility_here": {"score": 100, "basis": "work runs today; nothing waits on procurement"},
+          "cost_time": {"score": 90, "basis": "same-day completion, no external dependency beyond one npm install"}
+        },
+        "audit": {
+          "evidence_integrity": {"score": 97, "basis": "digest pins corpus 225a9f7a, workload 2d61b086, harness e9ae50b9 across run7-run10 and all ledger rows"},
+          "progress_yield": {"score": 90, "basis": "removes the last unmeasured opponent from L1 rather than declaring it out of scope"},
+          "future_leverage": {"score": 84, "basis": "instrument archive now makes each future run re-executable, not merely auditable"},
+          "feasibility_here": {"score": 95, "basis": "the remaining blocker is a Node version, which is installable, not hardware"},
+          "cost_time": {"score": 86, "basis": "three serial reps plus review, under a day"}
+        },
+        "eng": {
+          "evidence_integrity": {"score": 93, "basis": "artifact bytes deterministic at 729,088 across five builds and seeds 0/1/12345/7"},
+          "progress_yield": {"score": 88, "basis": "one level closed cleanly; the rest need hardware this host does not have"},
+          "future_leverage": {"score": 87, "basis": "calibration factors and coverage declaration are level-agnostic"},
+          "feasibility_here": {"score": 98, "basis": "80 concurrent real ingests all returned exit 0 with identical artifacts, so headroom exists"},
+          "cost_time": {"score": 92, "basis": "no refactor required; the harness already supports the run"}
+        }
+      }
+    },
+    {
+      "id": "B: obtain a larger host, then run L3-L6",
+      "note": "8 physical cores and 16 GiB are required by the L6 contract. Nothing can start here until that hardware exists.",
+      "scores": {
+        "bench": {
+          "evidence_integrity": {"score": 88, "basis": "a bigger host removes the window instability that forced INDETERMINATE verdicts"},
+          "progress_yield": {"score": 85, "basis": "would close L3-L6, the bulk of the requirement, but only after the host exists"},
+          "future_leverage": {"score": 96, "basis": "removes the ceiling permanently for every later level"},
+          "feasibility_here": {"score": 8, "basis": "measured ceiling is 2 vCPU / 3.82 GiB against a 8 core / 16 GiB contract"},
+          "cost_time": {"score": 30, "basis": "procurement or migration time, not measured here"}
+        },
+        "arch": {
+          "evidence_integrity": {"score": 90, "basis": "same harness would run with certifiable windows instead of refusals"},
+          "progress_yield": {"score": 88, "basis": "highest ceiling of any option eventually"},
+          "future_leverage": {"score": 98, "basis": "L6 contract is the terminal level; meeting it once settles the requirement"},
+          "feasibility_here": {"score": 5, "basis": "no path to 8 cores on a 2-vCPU VMware guest"},
+          "cost_time": {"score": 28, "basis": "unknown lead time, contingent on budget"}
+        },
+        "pm": {
+          "evidence_integrity": {"score": 85, "basis": "evidence quality would improve, but nothing is produced today"},
+          "progress_yield": {"score": 80, "basis": "zero progress until the hardware lands"},
+          "future_leverage": {"score": 95, "basis": "unblocks the rest of the programme in one step"},
+          "feasibility_here": {"score": 5, "basis": "blocked by hardware the host does not have"},
+          "cost_time": {"score": 25, "basis": "procurement is outside this session's control"}
+        },
+        "audit": {
+          "evidence_integrity": {"score": 86, "basis": "would let CPU-bound gates certify instead of refusing, which is the honest fix"},
+          "progress_yield": {"score": 82, "basis": "no artifact produced now"},
+          "future_leverage": {"score": 97, "basis": "removes the INDBETERMINATE class of verdicts entirely"},
+          "feasibility_here": {"score": 5, "basis": "contract requires 8 cores; host reports 2"},
+          "cost_time": {"score": 25, "basis": "unbounded until funded"}
+        },
+        "eng": {
+          "evidence_integrity": {"score": 88, "basis": "removes the host-throughput confound from every metric"},
+          "progress_yield": {"score": 80, "basis": "deferred value only"},
+          "future_leverage": {"score": 96, "basis": "one migration replaces the whole device ceiling"},
+          "feasibility_here": {"score": 5, "basis": "not executable on this machine"},
+          "cost_time": {"score": 20, "basis": "no estimate possible from here"}
+        }
+      }
+    },
+    {
+      "id": "C: run L3-L6 on a rented cloud host",
+      "note": "Rent 8c/16GiB, run the same harness, bring back raw rows and digests. Execution is remote; verification stays local.",
+      "scores": {
+        "bench": {
+          "evidence_integrity": {"score": 84, "basis": "raw rows and digests travel; host identity is declared, so the window scoping stays honest"},
+          "progress_yield": {"score": 88, "basis": "could close L3-L6 if the rented host meets the contract exactly"},
+          "future_leverage": {"score": 92, "basis": "repeatable per level on demand"},
+          "feasibility_here": {"score": 55, "basis": "depends on network access and spend approval, neither measured"},
+          "cost_time": {"score": 45, "basis": "hourly rental plus setup, unmeasured"}
+        },
+        "arch": {
+          "evidence_integrity": {"score": 82, "basis": "identical harness, different host; comparability needs the calibration control to be re-baselined"},
+          "progress_yield": {"score": 86, "basis": "closes levels the local host cannot"},
+          "future_leverage": {"score": 90, "basis": "scales by renting more cores"},
+          "feasibility_here": {"score": 50, "basis": "possible but unverified from this host"},
+          "cost_time": {"score": 40, "basis": "setup and teardown per run"}
+        },
+        "pm": {
+          "evidence_integrity": {"score": 82, "basis": "verification stays local against pinned digests"},
+          "progress_yield": {"score": 85, "basis": "same yield as a purchased host, sooner"},
+          "future_leverage": {"score": 88, "basis": "cost scales with use rather than ownership"},
+          "feasibility_here": {"score": 55, "basis": "requires spend approval not yet given"},
+          "cost_time": {"score": 50, "basis": "days, not hours"}
+        },
+        "audit": {
+          "evidence_integrity": {"score": 80, "basis": "host identity and calibration must be re-established per provider; a new confound is introduced"},
+          "progress_yield": {"score": 84, "basis": "closes levels that are otherwise BLOCKED"},
+          "future_leverage": {"score": 90, "basis": "repeatable, but each new provider resets the baseline"},
+          "feasibility_here": {"score": 50, "basis": "unverified network and billing path"},
+          "cost_time": {"score": 45, "basis": "unmeasured"}
+        },
+        "eng": {
+          "evidence_integrity": {"score": 80, "basis": "artifacts travel fine; the calibration constant must be re-measured per host"},
+          "progress_yield": {"score": 84, "basis": "same coverage as a local big host"},
+          "future_leverage": {"score": 90, "basis": "elastic capacity"},
+          "feasibility_here": {"score": 50, "basis": "depends on external access"},
+          "cost_time": {"score": 45, "basis": "provisioning plus transfers"}
+        }
+      }
+    },
+    {
+      "id": "D: lower the L3-L6 contract thresholds to fit this host",
+      "note": "Explicitly excluded by the user: the level contracts are the specification, not a dial.",
+      "scores": {
+        "bench": {
+          "evidence_integrity": {"score": 5, "basis": "redefining the threshold so a run passes destroys the comparison the benchmark exists to make"},
+          "progress_yield": {"score": 5, "basis": "yields a verdict that means nothing"},
+          "future_leverage": {"score": 5, "basis": "no later level could be trusted"},
+          "feasibility_here": {"score": 100, "basis": "trivially executable, which is the problem"},
+          "cost_time": {"score": 95, "basis": "minutes, and the result is worthless"}
+        },
+        "arch": {
+          "evidence_integrity": {"score": 5, "basis": "contracts are the specification; editing them edits the goal"},
+          "progress_yield": {"score": 5, "basis": "no real coverage gained"},
+          "future_leverage": {"score": 5, "basis": "invalidates every downstream comparison"},
+          "feasibility_here": {"score": 100, "basis": "always feasible"},
+          "cost_time": {"score": 95, "basis": "instant"}
+        },
+        "pm": {
+          "evidence_integrity": {"score": 2, "basis": "would be a fabricated claim dressed as a gate change"},
+          "progress_yield": {"score": 3, "basis": "reported progress that no reviewer could accept"},
+          "future_leverage": {"score": 2, "basis": "destroys the release narrative"},
+          "feasibility_here": {"score": 100, "basis": "trivial"},
+          "cost_time": {"score": 100, "basis": "instant"}
+        },
+        "audit": {
+          "evidence_integrity": {"score": 2, "basis": "textbook goalpost move; the level file sha256 is pinned in canonical-inventory for exactly this reason"},
+          "progress_yield": {"score": 2, "basis": "zero admissible evidence"},
+          "future_leverage": {"score": 2, "basis": "nothing survives review"},
+          "feasibility_here": {"score": 100, "basis": "trivial"},
+          "cost_time": {"score": 100, "basis": "instant"}
+        },
+        "eng": {
+          "evidence_integrity": {"score": 2, "basis": "forbidden by policy and by the user's instruction"},
+          "progress_yield": {"score": 2, "basis": "none"},
+          "future_leverage": {"score": 2, "basis": "none"},
+          "feasibility_here": {"score": 100, "basis": "trivial"},
+          "cost_time": {"score": 100, "basis": "instant"}
+        }
+      }
+    },
+    {
+      "id": "E: keep both corpora, report per-corpus verdicts",
+      "note": "Wave 22 measured on wave5/corpus-L1 (696,083 B); this session measured on admitted/L1 (1,307,413 B).",
+      "scores": {
+        "bench": {
+          "evidence_integrity": {"score": 52, "basis": "two corpora produce opposite artifact verdicts: 757,760 vs 718,185 is KALAH on 8a31fb71, while 729,088 vs 773,363 is MENANG on 225a9f7a"},
+          "progress_yield": {"score": 40, "basis": "reports two answers, closes neither"},
+          "future_leverage": {"score": 45, "basis": "double the pins to maintain at every later level"},
+          "feasibility_here": {"score": 95, "basis": "no new work needed"},
+          "cost_time": {"score": 70, "basis": "cheap now, expensive to defend in review"}
+        },
+        "arch": {
+          "evidence_integrity": {"score": 50, "basis": "a verdict that depends on which corpus you pick is not a verdict"},
+          "progress_yield": {"score": 38, "basis": "no level closed"},
+          "future_leverage": {"score": 42, "basis": "propagates ambiguity into L2-L6"},
+          "feasibility_here": {"score": 96, "basis": "trivial"},
+          "cost_time": {"score": 70, "basis": "cheap"}
+        },
+        "pm": {
+          "evidence_integrity": {"score": 45, "basis": "stakeholders would ask which number is real, and the honest answer is 'both'"},
+          "progress_yield": {"score": 35, "basis": "does not advance the gate"},
+          "future_leverage": {"score": 40, "basis": "compounds"},
+          "feasibility_here": {"score": 96, "basis": "trivial"},
+          "cost_time": {"score": 65, "basis": "cheap now"}
+        },
+        "audit": {
+          "evidence_integrity": {"score": 48, "basis": "wave5 corpus is the untracked artifact that already fails test_verify_materialized with plan_missing/plan_extra, so it cannot be the canonical source"},
+          "progress_yield": {"score": 35, "basis": "no admissible closure"},
+          "future_leverage": {"score": 38, "basis": "audit burden doubles"},
+          "feasibility_here": {"score": 96, "basis": "trivial"},
+          "cost_time": {"score": 65, "basis": "cheap"}
+        },
+        "eng": {
+          "evidence_integrity": {"score": 50, "basis": "one corpus is pinned in canonical-inventory, the other is untracked host state"},
+          "progress_yield": {"score": 38, "basis": "no closure"},
+          "future_leverage": {"score": 40, "basis": "ambiguity carried forward"},
+          "feasibility_here": {"score": 96, "basis": "trivial"},
+          "cost_time": {"score": 65, "basis": "cheap"}
+        }
+      }
+    }
+  ]
+}

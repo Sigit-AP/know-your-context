@@ -85,8 +85,11 @@ def _watch_seq(conn: sqlite3.Connection) -> int:
 
 def _fingerprint(conn: sqlite3.Connection) -> str:
     row = conn.execute(
-        "SELECT count(*), IFNULL(sum(length(node_id) + length(name) + length(kind) + length(path)"
-        " + abs(line) + abs(col)), 0) FROM symbols"
+        "SELECT count(*), IFNULL(sum(length(s.name) + length(k.kind) + length(p.path)"
+        " + abs(s.line) + abs(s.col)), 0) "
+        "FROM symbols s "
+        "JOIN kinds k ON s.kind_id = k.kind_id "
+        "JOIN paths p ON s.path_id = p.path_id"
     ).fetchone()
     return f"{int(row[0])}:{int(row[1])}"
 
@@ -110,9 +113,13 @@ def _write_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
 def _ensure_schema(conn: sqlite3.Connection) -> None:
     if not trigram_available(conn):
         raise TrigramUnavailableError("this SQLite build lacks FTS5 trigram; LIKE fallback stays a scan")
+    # contentless-delete: the FTS table stores the indexed text itself (no
+    # external content table), so it works over the v8 interned schema where
+    # symbols carries kind_id/path_id instead of kind/path. The rowid is the
+    # symbols.node_pk integer primary key.
     conn.execute(
         f"CREATE VIRTUAL TABLE IF NOT EXISTS {TRIGRAM_TABLE} "
-        f"USING fts5(name, path, content='symbols', content_rowid='rowid', tokenize='trigram')"
+        f"USING fts5(name, path, content='', contentless_delete=1, tokenize='trigram')"
     )
     conn.execute(f"CREATE TABLE IF NOT EXISTS {META_TABLE} (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
 
@@ -121,10 +128,15 @@ def rebuild_trigram_index(store: EventStore) -> int:
     """Drop and re-index every symbol row; returns the indexed row count."""
     with store.transaction() as conn:
         _ensure_schema(conn)
-        # external-content tables reject raw DELETE; the FTS5 'rebuild'
-        # command atomically clears the index and repopulates from symbols
+        # Clear the FTS table. A contentless-delete FTS5 table supports a
+        # plain DELETE (it removes every row from the index).
+        conn.execute(f"DELETE FROM {TRIGRAM_TABLE}")  # nosec B608 -- module-owned constant
+        # Repopulate from the v8 interned schema via JOINs.
         conn.execute(
-            f"INSERT INTO {TRIGRAM_TABLE}({TRIGRAM_TABLE}) VALUES('rebuild')"  # nosec B608 -- module-owned constant
+            f"INSERT INTO {TRIGRAM_TABLE}(rowid, name, path) "
+            f"SELECT s.node_pk, s.name, p.path "
+            f"FROM symbols s "
+            f"JOIN paths p ON s.path_id = p.path_id"
         )
         count = int(conn.execute("SELECT count(*) FROM symbols").fetchone()[0])
         _write_meta(conn, "trigram_fingerprint", _fingerprint(conn))

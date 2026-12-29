@@ -41,6 +41,7 @@ Scoring rules (pure, deterministic)
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import re
@@ -1086,6 +1087,51 @@ METRICS: tuple[Metric, ...] = (
 
 METRIC_BY_ID = {m.id: m for m in METRICS}
 LEVEL_BY_ID = {level.id: level for level in LEVELS}
+
+
+def _read_paths(spec: RepoSpec) -> list[Path]:
+    """Every file whose bytes a metric reads for *spec*.
+
+    Derived from the same collectors :class:`RepoData` and the individual
+    metrics use (``m_doc_lines`` reads ``docs/**/*.md``; ``m_pinned_deps``
+    reads ``pyproject.toml``/``package.json``; ``m_db_tables`` reads every
+    ``*.sql``), so the guard cannot drift from the measurement surface.
+    """
+    rd = RepoData(spec)
+    paths: set[Path] = {*rd.src_files, *rd.test_files, *rd.doc_files}
+    paths |= set(_collect(spec.root, ("CHANGELOG*", "LICENSE*", "requirements*.txt")))
+    metadata = ("pyproject.toml", "requirements.txt", "package.json")
+    paths |= {spec.root / name for name in metadata if (spec.root / name).is_file()}
+    paths |= set(_collect(spec.root, ("**/*.sql",)))
+    return sorted(paths)
+
+
+def _migration_paths(spec: RepoSpec) -> list[str]:
+    """Relative paths of the files ``m_migrations`` counts (names only, no bytes)."""
+    return sorted(str(p.relative_to(spec.root)) for p in _collect(spec.root, ("**/*",)) if "migrations" in p.parts)
+
+
+def input_snapshot() -> dict[str, str]:
+    """SHA-256 of every file a measurement reads, keyed by path.
+
+    A determinism check compares two snapshots around two ``measure_all()``
+    calls: if they differ, the instrument was reading a tree that moved, and
+    the numbers are not comparable. The guard must see exactly what the
+    metrics see — no more (or unrelated activity degrades it into a skip),
+    no less (or a moving input is silently measured twice).
+    """
+    snap: dict[str, str] = {}
+    for spec in repo_specs().values():
+        for p in _read_paths(spec):
+            try:
+                snap[str(p)] = hashlib.sha256(p.read_bytes()).hexdigest()
+            except OSError:  # vanishing file is itself a change, not a crash
+                snap[str(p)] = "<unreadable>"
+        # m_migrations counts migration paths without reading them, so the
+        # set of names is an input even though no file has a content digest.
+        surface = "\n".join(_migration_paths(spec))
+        snap[f"{spec.root}::migration-paths"] = hashlib.sha256(surface.encode()).hexdigest()
+    return snap
 
 
 def measure_all() -> dict[str, dict[str, float]]:

@@ -68,8 +68,11 @@ _LATEST_REVISIONS_SQL = (
 )
 _RELATIONS_SQL = "SELECT source_node_id, target_node_id, relation FROM node_relation ORDER BY relation_seq"
 _UNRESOLVED_SQL = (
-    "SELECT ref_id, source_node_id, target_name, status, first_seen FROM unresolved_refs "
-    "WHERE status IN ('pending', 'failed') ORDER BY first_seen, ref_id"
+    "SELECT r.ref_id, n.node_id AS source_node_id, r.target_name, r.status, fs.seen AS first_seen "
+    "FROM unresolved_refs r "
+    "JOIN nodes n ON r.source_node_pk = n.node_pk "
+    "JOIN first_seen fs ON fs.first_seen_id = r.first_seen_id "
+    "WHERE r.status IN ('pending', 'failed') ORDER BY fs.seen, r.ref_id"
 )
 
 

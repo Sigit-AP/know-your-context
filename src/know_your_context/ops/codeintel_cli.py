@@ -54,8 +54,22 @@ __all__ = [
     "run_codeintel_command",
 ]
 
-_SYMBOLS_SQL = "SELECT node_id, name, kind, path, line, col FROM symbols ORDER BY path, line, col, node_id"
-_EDGES_SQL = "SELECT source, target, kind, line FROM graph_edges ORDER BY source, target, kind, line"
+_SYMBOLS_SQL = (
+    "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col "
+    "FROM symbols s "
+    "JOIN nodes n ON s.node_pk = n.node_pk "
+    "JOIN kinds k ON s.kind_id = k.kind_id "
+    "JOIN paths p ON s.path_id = p.path_id "
+    "ORDER BY p.path, s.line, s.col, n.node_id"
+)
+_EDGES_SQL = (
+    "SELECT ns.node_id AS source, nt.node_id AS target, k.kind, e.line "
+    "FROM graph_edges e "
+    "JOIN nodes ns ON e.source_pk = ns.node_pk "
+    "JOIN nodes nt ON e.target_pk = nt.node_pk "
+    "JOIN kinds k ON e.kind_id = k.kind_id "
+    "ORDER BY ns.node_id, nt.node_id, k.kind, e.line"
+)
 _SOURCE_VERSIONS_SQL = (
     "SELECT source_id, source_version_id, manifest_json FROM source_version "
     "ORDER BY source_id, observed_at, source_version_id"

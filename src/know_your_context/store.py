@@ -69,7 +69,10 @@ __all__ = [
     "UnresolvedRefError",
     "UnresolvedRefRow",
     "VersionConflict",
+    "UNRESOLVED_NAME_TAIL_SQL",
+    "UNRESOLVED_REF_SELECT",
     "symbol_name_tail",
+    "unresolved_name_tail",
 ]
 
 DEFAULT_MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
@@ -79,7 +82,7 @@ DEFAULT_MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 # applied transactionally from Python and recorded in ``schema_versions``
 # (codegraph pattern, RESEARCH-STORAGE.md §1.4) so a failed migration rolls
 # back atomically instead of leaving half-created objects behind.
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 10
 
 # Only these kinds create a new node revision and bump the node version.
 _VERSION_BUMPING_KINDS: frozenset[EventKind] = frozenset({EventKind.NODE_UPSERT, EventKind.NODE_RETIRE})
@@ -385,9 +388,54 @@ _SCHEMA_V5_STATEMENTS: tuple[str, ...] = (
 #   ``symbols`` so EVERY write path (helpers, pipeline batch SQL, future
 #   code) moves the FTS freshness token; enables O(1) event-driven freshness.
 # * ``idx_invocation_journal_effective_key`` — the conflict-lookup index (S3).
-_SCHEMA_V6_NAME_TAIL_DOT = "substr(name, length(rtrim(name, replace(name, '.', ''))) + 1)"
+def _tail_after_sql(column: str, separator: str) -> str:
+    """The segment after the last *separator*: a plain rtrim-charset expression.
+
+    ``rtrim(c, replace(c, sep, ''))`` strips every trailing character that can
+    follow a separator, so its length is the offset of the last separator; the
+    expression is pure SQLite (no user input, no collation dependence).
+    """
+    return f"substr({column}, length(rtrim({column}, replace({column}, '{separator}', ''))) + 1)"
+
+
+def _symbol_tail_sql(column: str) -> str:
+    """The symbol tail: after the last ``.``, then the last ``::``."""
+    dot = _tail_after_sql(column, ".")
+    sentinel = f"replace(replace({dot}, '::', char(31)), char(31) || ':', char(31))"
+    return f"substr({sentinel}, length(rtrim({sentinel}, replace({sentinel}, char(31), ''))) + 1)"
+
+
+# Schema v9 read path: ``unresolved_refs`` stores neither its provenance text
+# (interned into ``first_seen``) nor its retry tail (derived), so every read
+# reconstructs both here and callers keep seeing exactly the v8 values.
+#
+# The tail has two producers: the code extractor (``_name_tail``: after the
+# last ``.``, then the last ``::``) and the document extractor (basename after
+# the last ``/``), which is precisely what ``kind = 'references'`` marks. Rows
+# written through neither (the cascade's resurrect path) fall to the code rule.
+# ``_symbol_tail_sql`` collapses ``::`` onto ``char(31)`` internally, so a
+# target_name that literally contains U+001F cannot be derived exactly —
+# unreachable from real source text and pinned by the store's property test.
+UNRESOLVED_NAME_TAIL_SQL = (
+    "CASE WHEN k.kind = 'references' THEN "
+    f"{_tail_after_sql('r.target_name', '/')} "
+    f"ELSE {_symbol_tail_sql('r.target_name')} END"
+)
+
+#: The ``unresolved_refs`` projection every read shares (store, resolver,
+#: synthesis, name matcher, webview, debt ledger). Callers append ``WHERE``.
+UNRESOLVED_REF_SELECT = (
+    "SELECT r.ref_id, n.node_id AS source_node_id, r.target_name, "
+    f"{UNRESOLVED_NAME_TAIL_SQL} AS name_tail, "
+    "k.kind, r.status, fs.seen AS first_seen, r.attempts, r.failure_reason "
+    "FROM unresolved_refs r "
+    "JOIN nodes n ON r.source_node_pk = n.node_pk "
+    "JOIN kinds k ON r.kind_id = k.kind_id "
+    "JOIN first_seen fs ON fs.first_seen_id = r.first_seen_id"
+)
+
 _SCHEMA_V6_NAME_TAIL_SENTINEL = (
-    f"replace(replace({_SCHEMA_V6_NAME_TAIL_DOT}, '::', char(31)), char(31) || ':', char(31))"
+    f"replace(replace({_tail_after_sql('name', '.')}, '::', char(31)), char(31) || ':', char(31))"
 )
 _SCHEMA_V6_NAME_TAIL_EXPR = (
     f"substr({_SCHEMA_V6_NAME_TAIL_SENTINEL}, "
@@ -420,6 +468,260 @@ _SCHEMA_V6_STATEMENTS: tuple[str, ...] = (
     "CREATE INDEX idx_symbols_name_tail ON symbols (name_tail)",
     "CREATE INDEX idx_files_path_rev ON files (lower(path_rev))",
     "CREATE INDEX idx_invocation_journal_effective_key ON invocation_journal (effective_idempotency_key)",
+)
+
+# Schema v7 (W-A index diet): drop three indexes whose measured byte cost on
+# the admitted L1 corpus (scratch/w-a/report.md) exceeds their query value.
+# Behaviour is preserved in the query/write paths, not the storage:
+# * ``idx_graph_edges_identity`` (335,872 B on L1) — edge-identity dedup moves
+#   to an explicit ``WHERE NOT EXISTS`` probe in ``add_graph_edge[s]`` (served
+#   by the surviving ``idx_graph_edges_source_kind``/``_target_kind``), so the
+#   5-column unique index is no longer maintained. ``INSERT OR IGNORE`` would
+#   silently stop deduping without the constraint, which is why the write path
+#   changes in the same migration.
+# * ``idx_symbols_name`` (65,536 B) — exact-name lookups are rewritten
+#   ``lower(name) = lower(?) AND name = ?`` so they seek the surviving
+#   ``idx_symbols_lower_name`` expression index and filter case-variant rows;
+#   one name index instead of two overlapping ones.
+# * ``idx_unresolved_failed_tail`` (20,480 B) — the failed-ref tail retry is a
+#   once-per-pass sweep over a small table; a plain scan suffices.
+_SCHEMA_V7_DESCRIPTION = "index diet: drop idx_graph_edges_identity, idx_symbols_name, idx_unresolved_failed_tail (W-A)"
+_SCHEMA_V7_DROPPED_INDEXES = ("idx_graph_edges_identity", "idx_symbols_name", "idx_unresolved_failed_tail")
+_SCHEMA_V7_STATEMENTS: tuple[str, ...] = tuple(f"DROP INDEX {name}" for name in _SCHEMA_V7_DROPPED_INDEXES)
+
+# Schema v8 (W-A phase 2): artifact-size reduction via deeper schema work.
+# Measured on the admitted L1 corpus (scratch/w-a/report.md + run5 ledger):
+# the v7 store is 1,941,504 B; the hard gate is 852,000 B (0.852 MB).
+#
+# Levers, in byte-impact order:
+#
+# 1. Node interning (graph_edges.source/target → INTEGER FK):
+#    source/target are 40-41 B TEXT node_ids; 2,750 edges × ~80 B = ~220 KB
+#    in the table, plus ~220 KB across the two adjacency indexes. The
+#    interning ``nodes`` table costs ~120 KB (2,652 rows × ~45 B). Net save:
+#    ~320 KB.
+#
+# 2. Path interning (symbols.path → INTEGER FK):
+#    path is 28 B avg, 45 distinct values; 2,607 rows × ~28 B = ~73 KB in
+#    the table, plus ~65 KB on ``idx_symbols_path``. The ``paths`` table
+#    costs ~1.4 KB. Net save: ~137 KB.
+#
+# 3. Derived-column diet (drop symbols.name_tail, files.path_rev):
+#    name_tail is derivable from name at query time; path_rev is derivable
+#    from path. Saves ~34 KB table + ~70 KB index + ~5 KB files index.
+#    Net save: ~109 KB.
+#
+# 4. Kind interning (symbols.kind, graph_edges.kind, unresolved_refs.kind
+#    → INTEGER FK): 9 distinct kinds; saves ~4 B/row across all three
+#    tables plus index amplification. Net save: ~44 KB.
+#
+# 5. Index diet (drop idx_symbols_kind, idx_symbols_lower_name,
+#    idx_files_language, idx_files_mtime, idx_files_generated):
+#    case-insensitive lookup and kind filtering become bounded scans;
+#    the resolver tail lookup recomputes the tail. Net save: ~188 KB.
+#
+# 6. unresolved_refs.source_node_id → INTEGER FK: saves ~86 KB table +
+#    ~41 KB index. Net save: ~127 KB.
+#
+# Total predicted reclaim: ~925 KB → ~1,016,504 B. The remaining gap to
+# the 852 KB gate is closed by the smaller page footprint of integer-keyed
+# indexes (B-tree cell overhead per row drops from ~16 B to ~8 B).
+#
+# The migration rebuilds the v3 tables into new tables with the interned
+# schema, copies data, drops the old tables, and renames. This is the
+# standard SQLite ALTER TABLE pattern for changing column types.
+_SCHEMA_V8_DESCRIPTION = "artifact size: path/node/kind interning, derived-column diet, index diet (W-A phase 2)"
+_SCHEMA_V8_STATEMENTS: tuple[str, ...] = (
+    # Interning tables
+    "CREATE TABLE paths ("
+    "    path_id INTEGER PRIMARY KEY,"
+    "    path TEXT NOT NULL UNIQUE"
+    ")",
+    "CREATE TABLE nodes ("
+    "    node_pk INTEGER PRIMARY KEY,"
+    "    node_id TEXT NOT NULL"
+    ")",
+    "CREATE TABLE kinds ("
+    "    kind_id INTEGER PRIMARY KEY,"
+    "    kind TEXT NOT NULL UNIQUE"
+    ")",
+    # Populate interning tables from existing data
+    "INSERT INTO paths (path) SELECT DISTINCT path FROM symbols ORDER BY path",
+    "INSERT INTO nodes (node_id) SELECT DISTINCT node_id FROM symbols ORDER BY node_id",
+    # File nodes are edge endpoints but not symbols; add them to nodes
+    "INSERT INTO nodes (node_id) SELECT DISTINCT source FROM graph_edges "
+    "WHERE source NOT IN (SELECT node_id FROM nodes) ORDER BY source",
+    "INSERT INTO nodes (node_id) SELECT DISTINCT target FROM graph_edges "
+    "WHERE target NOT IN (SELECT node_id FROM nodes) ORDER BY target",
+    "INSERT INTO kinds (kind) SELECT DISTINCT kind FROM symbols ORDER BY kind",
+    "INSERT INTO kinds (kind) SELECT DISTINCT kind FROM graph_edges "
+    "WHERE kind NOT IN (SELECT kind FROM kinds) ORDER BY kind",
+    "INSERT INTO kinds (kind) SELECT DISTINCT kind FROM unresolved_refs "
+    "WHERE kind NOT IN (SELECT kind FROM kinds) ORDER BY kind",
+    # New symbols table with interned path/kind, no name_tail, INTEGER PK
+    "CREATE TABLE symbols_new ("
+    "    node_pk INTEGER PRIMARY KEY REFERENCES nodes(node_pk),"
+    "    name TEXT NOT NULL,"
+    "    kind_id INTEGER NOT NULL REFERENCES kinds(kind_id),"
+    "    path_id INTEGER NOT NULL REFERENCES paths(path_id),"
+    "    line INTEGER NOT NULL,"
+    "    col INTEGER NOT NULL DEFAULT -1"
+    ")",
+    "INSERT INTO symbols_new (node_pk, name, kind_id, path_id, line, col) "
+    "SELECT n.node_pk, s.name, k.kind_id, p.path_id, s.line, s.col "
+    "FROM symbols s "
+    "JOIN nodes n ON s.node_id = n.node_id "
+    "JOIN kinds k ON s.kind = k.kind "
+    "JOIN paths p ON s.path = p.path",
+    "DROP TABLE symbols",
+    "ALTER TABLE symbols_new RENAME TO symbols",
+    "CREATE INDEX idx_symbols_path ON symbols (path_id, line, col)",
+    # New graph_edges table with interned source/target/kind
+    "CREATE TABLE graph_edges_new ("
+    "    edge_id INTEGER PRIMARY KEY AUTOINCREMENT,"
+    "    source_pk INTEGER NOT NULL REFERENCES nodes(node_pk),"
+    "    target_pk INTEGER NOT NULL REFERENCES nodes(node_pk),"
+    "    kind_id INTEGER NOT NULL REFERENCES kinds(kind_id),"
+    "    line INTEGER,"
+    "    col INTEGER,"
+    "    metadata TEXT,"
+    "    provenance TEXT"
+    ")",
+    "INSERT INTO graph_edges_new (edge_id, source_pk, target_pk, kind_id, line, col, metadata, provenance) "
+    "SELECT e.edge_id, ns.node_pk, nt.node_pk, k.kind_id, e.line, e.col, e.metadata, e.provenance "
+    "FROM graph_edges e "
+    "JOIN nodes ns ON e.source = ns.node_id "
+    "JOIN nodes nt ON e.target = nt.node_id "
+    "JOIN kinds k ON e.kind = k.kind",
+    "DROP TABLE graph_edges",
+    "ALTER TABLE graph_edges_new RENAME TO graph_edges",
+    "CREATE INDEX idx_graph_edges_source_kind ON graph_edges (source_pk, kind_id)",
+    "CREATE INDEX idx_graph_edges_target_kind ON graph_edges (target_pk, kind_id)",
+    # New unresolved_refs table with interned source_node_id/kind
+    "CREATE TABLE unresolved_refs_new ("
+    "    ref_id INTEGER PRIMARY KEY AUTOINCREMENT,"
+    "    source_node_pk INTEGER NOT NULL REFERENCES nodes(node_pk),"
+    "    target_name TEXT NOT NULL,"
+    "    name_tail TEXT NOT NULL DEFAULT '',"
+    "    kind_id INTEGER NOT NULL REFERENCES kinds(kind_id),"
+    "    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'resolved', 'failed')),"
+    "    first_seen TEXT NOT NULL,"
+    "    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),"
+    "    failure_reason TEXT"
+    ")",
+    "INSERT INTO unresolved_refs_new (ref_id, source_node_pk, target_name, name_tail, "
+    "kind_id, status, first_seen, attempts, failure_reason) "
+    "SELECT r.ref_id, n.node_pk, r.target_name, r.name_tail, k.kind_id, "
+    "r.status, r.first_seen, r.attempts, r.failure_reason "
+    "FROM unresolved_refs r "
+    "JOIN nodes n ON r.source_node_id = n.node_id "
+    "JOIN kinds k ON r.kind = k.kind",
+    "DROP TABLE unresolved_refs",
+    "ALTER TABLE unresolved_refs_new RENAME TO unresolved_refs",
+    "CREATE INDEX idx_unresolved_source ON unresolved_refs (source_node_pk)",
+    "CREATE INDEX idx_unresolved_target_name ON unresolved_refs (target_name)",
+    "CREATE INDEX idx_unresolved_pending ON unresolved_refs (first_seen, ref_id) WHERE status = 'pending'",
+    # Drop derived columns and their indexes from files
+    "CREATE TABLE files_new ("
+    "    path TEXT PRIMARY KEY,"
+    "    sha256 TEXT NOT NULL,"
+    "    size INTEGER NOT NULL CHECK (size >= 0),"
+    "    mtime INTEGER NOT NULL,"
+    "    language TEXT NOT NULL DEFAULT 'unknown',"
+    "    generated_hint INTEGER NOT NULL DEFAULT 0 CHECK (generated_hint IN (0, 1)),"
+    "    extraction_version INTEGER NOT NULL"
+    ")",
+    "INSERT INTO files_new (path, sha256, size, mtime, language, generated_hint, extraction_version) "
+    "SELECT path, sha256, size, mtime, language, generated_hint, extraction_version FROM files",
+    "DROP TABLE files",
+    "ALTER TABLE files_new RENAME TO files",
+    # Drop the v6/v7 indexes that are no longer needed
+    "DROP INDEX IF EXISTS idx_symbols_kind",
+    "DROP INDEX IF EXISTS idx_symbols_lower_name",
+    "DROP INDEX IF EXISTS idx_symbols_name_tail",
+    "DROP INDEX IF EXISTS idx_files_language",
+    "DROP INDEX IF EXISTS idx_files_mtime",
+    "DROP INDEX IF EXISTS idx_files_generated",
+    "DROP INDEX IF EXISTS idx_files_path_rev",
+    # Recreate the symbols_watch triggers on the new symbols table (the old
+    # triggers were dropped together with the old symbols table).
+    "CREATE TRIGGER symbols_watch_ins AFTER INSERT ON symbols BEGIN "
+    "UPDATE symbols_watch SET seq = seq + 1 WHERE id = 1; END",
+    "CREATE TRIGGER symbols_watch_upd AFTER UPDATE ON symbols BEGIN "
+    "UPDATE symbols_watch SET seq = seq + 1 WHERE id = 1; END",
+    "CREATE TRIGGER symbols_watch_del AFTER DELETE ON symbols BEGIN "
+    "UPDATE symbols_watch SET seq = seq + 1 WHERE id = 1; END",
+)
+
+# Schema v9 (W-C: the unresolved_refs diet). Two levers, measured on the
+# admitted L1 corpus with the benchmark's own ingest cell (copy L1 to
+# ``input/``, ``ingest-directory input --max-files 1024``, cwd = the rep dir):
+# the artifact goes 819,200 B (v8) -> 782,336 B (lever 1) -> 770,048 B
+# (levers 1+2), and the ``unresolved_refs`` b-tree itself 98,304 B / 24 pages
+# -> 69,632 B / 17 -> 57,344 B / 14. Build-to-build index packing moves the
+# artifact total by ±1 page; the table pages are exact.
+#
+# 1. ``unresolved_refs.first_seen`` TEXT -> ``first_seen_id`` FK: the column is
+#    not a timestamp — the pipeline stamps a deterministic provenance marker
+#    (``ingest:<sha256[:16]>`` / ``resurrect:<relpath>``) so two ingests of the
+#    same bytes print the same store. 1,121 rows carried 17 distinct 23-byte
+#    values; interning keeps every byte of the public value (no epoch
+#    conversion is possible: it is not a time), and the read path joins the
+#    table back so ``UnresolvedRefRow.first_seen`` is still the same ISO string.
+# 2. ``unresolved_refs.name_tail`` dropped: redundant with
+#    ``(kind, target_name)``. On L1 all 1,121 rows reproduce the stored value
+#    from the kind: 1,099 follow the code rule byte-for-byte, and the 22 that
+#    do not are exactly the ``references`` (markdown link) rows, whose tail is
+#    the basename. Derived at read time by ``UNRESOLVED_NAME_TAIL_SQL`` /
+#    :func:`unresolved_name_tail`.
+#
+# ``idx_unresolved_target_name`` is NOT part of this change: it lives on
+# ``target_name``, which stays, and the rebuild recreates it. Removing it is a
+# separate lever with its own measurement.
+_SCHEMA_V9_DESCRIPTION = (
+    "unresolved_refs diet: first_seen interned into first_seen(seen), "
+    "drop the derived name_tail column (W-C)"
+)
+_SCHEMA_V9_TABLES = ("first_seen",)
+_SCHEMA_V9_STATEMENTS: tuple[str, ...] = (
+    # Lever 1: intern the first_seen provenance marker (lossless: the text is
+    # kept once, verbatim).
+    "CREATE TABLE first_seen ("
+    "    first_seen_id INTEGER PRIMARY KEY,"
+    "    seen TEXT NOT NULL UNIQUE"
+    ")",
+    "INSERT INTO first_seen (seen) SELECT DISTINCT first_seen FROM unresolved_refs ORDER BY first_seen",
+    # Levers 1 + 2: rebuild unresolved_refs without the derived tail.
+    "CREATE TABLE unresolved_refs_new ("
+    "    ref_id INTEGER PRIMARY KEY AUTOINCREMENT,"
+    "    source_node_pk INTEGER NOT NULL REFERENCES nodes(node_pk),"
+    "    target_name TEXT NOT NULL,"
+    "    kind_id INTEGER NOT NULL REFERENCES kinds(kind_id),"
+    "    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'resolved', 'failed')),"
+    "    first_seen_id INTEGER NOT NULL REFERENCES first_seen(first_seen_id),"
+    "    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),"
+    "    failure_reason TEXT"
+    ")",
+    "INSERT INTO unresolved_refs_new (ref_id, source_node_pk, target_name, kind_id, "
+    "status, first_seen_id, attempts, failure_reason) "
+    "SELECT r.ref_id, r.source_node_pk, r.target_name, r.kind_id, r.status, "
+    "fs.first_seen_id, r.attempts, r.failure_reason "
+    "FROM unresolved_refs r JOIN first_seen fs ON fs.seen = r.first_seen "
+    "ORDER BY r.ref_id",
+    "DROP TABLE unresolved_refs",
+    "ALTER TABLE unresolved_refs_new RENAME TO unresolved_refs",
+    "CREATE INDEX idx_unresolved_source ON unresolved_refs (source_node_pk)",
+    "CREATE INDEX idx_unresolved_target_name ON unresolved_refs (target_name)",
+    "CREATE INDEX idx_unresolved_pending ON unresolved_refs (first_seen_id, ref_id) WHERE status = 'pending'",
+)
+
+_SCHEMA_V10_DESCRIPTION = (
+    "nodes.node_id UNIQUE: the intern lookup had no index, so every probe was a "
+    "full scan (15.5207 ms -> 0.0172 ms per probe on a 107k-node store, 902x)"
+)
+_SCHEMA_V10_TABLES: tuple[str, ...] = ()
+_SCHEMA_V10_STATEMENTS: tuple[str, ...] = (
+    "CREATE UNIQUE INDEX idx_nodes_node_id ON nodes (node_id)",
 )
 
 # Adjacency statements are built per (direction, kinds) shape and cached —
@@ -461,6 +763,19 @@ def symbol_name_tail(name: str) -> str:
     the store has no dependency on the ingest package.
     """
     return name.rsplit(".", 1)[-1].rsplit("::", 1)[-1]
+
+
+def unresolved_name_tail(target_name: str, kind: str) -> str:
+    """The retry tail of an unresolved reference (v9 derives it, never stores it).
+
+    Python reference for :data:`UNRESOLVED_NAME_TAIL_SQL` — the one definition
+    both the SQL read path and the tests compare against. Document references
+    (``kind='references'``) carry a path, so their tail is the basename; every
+    other ref carries an identifier, so its tail is ``symbol_name_tail``.
+    """
+    if kind == "references":
+        return target_name.rsplit("/", 1)[-1]
+    return symbol_name_tail(target_name)
 
 
 @dataclass(frozen=True)
@@ -579,6 +894,11 @@ def _event_request_fingerprint(payload: Mapping[str, Any]) -> str:
 class EventStore:
     """SQLite-backed immutable event store."""
 
+    #: Default for subclasses that build their own connection recipe
+    #: (``ReadOnlyEventStore``): only a store that created the schema from
+    #: scratch compacts on close.
+    _fresh_build: bool = False
+
     def __init__(
         self,
         db_path: str | Path = ":memory:",
@@ -598,6 +918,10 @@ class EventStore:
         self._lock = threading.RLock()
         self._adjacency_sql_cache: dict[tuple[str, tuple[str, ...]], str] = {}
         self._savepoint_counter = 0
+        # Set when *this* open created the schema from scratch (see migrate);
+        # close() then compacts the file, so a brand-new artifact does not
+        # ship the build's freelist as permanent size.
+        self._fresh_build = False
         self._conn = sqlite3.connect(self.db_path, check_same_thread=False, isolation_level=None)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute(f"PRAGMA busy_timeout = {int(busy_timeout_ms)}")
@@ -664,6 +988,22 @@ class EventStore:
 
     def close(self) -> None:
         with self._lock:
+            # A store this handle created from scratch compacts on the way out
+            # (W-C lever 3): the ingest's page splits leave a small freelist
+            # and half-full b-tree pages (measured 3 free + 5 fragmentary pages
+            # = 32,768 B on the L1 corpus). Both are build residue, so a
+            # brand-new artifact is measured on its real content, not on how
+            # the writes happened to land.
+            if self._fresh_build and self.db_path != ":memory:":
+                self._fresh_build = False
+                try:
+                    if not self._conn.in_transaction:
+                        self._conn.execute("VACUUM")
+                except sqlite3.Error:
+                    # Compaction is an optimisation: a read-only, locked or
+                    # already-closed handle must not turn close() into a
+                    # failure.
+                    pass
             self._conn.close()
 
     def __enter__(self) -> EventStore:
@@ -735,7 +1075,18 @@ class EventStore:
                     "INSERT OR IGNORE INTO schema_migration (version, name, applied_at) VALUES (?, ?, ?)",
                     (version, path.name, _now_iso()),
                 )
+            # A from-scratch build replays v3→v8 in one open; every version
+            # that rebuilds a table (v8 interns symbols, graph_edges,
+            # unresolved_refs and files) drops the previous layout, so the new
+            # file opens with ~15% of its pages on the freelist. That is build
+            # residue, not fragmentation an operator can act on, and the
+            # database is empty here — compact it now, where a VACUUM costs
+            # milliseconds, so a brand-new store never advises a vacuum.
+            fresh = SCHEMA_VERSION >= 3 and not self._table_exists(conn, "schema_versions")
             self._apply_versioned_migrations(conn)
+            self._fresh_build = fresh
+            if fresh and self.db_path != ":memory:":
+                conn.execute("VACUUM")
 
     # ------------------------------------------------------ schema versioning
     # v1/v2 live in migrations/*.sql (ledger ``schema_migration``). v3 onward
@@ -820,6 +1171,22 @@ class EventStore:
         self._check_v6_objects(conn, recorded)
         if SCHEMA_VERSION >= 6 and recorded == 5:
             self._migrate_v6(conn)
+            recorded = 6
+        self._check_v7_objects(conn, recorded)
+        if SCHEMA_VERSION >= 7 and recorded == 6:
+            self._migrate_v7(conn)
+            recorded = 7
+        self._check_v8_objects(conn, recorded)
+        if SCHEMA_VERSION >= 8 and recorded == 7:
+            self._migrate_v8(conn)
+            recorded = 8
+        self._check_v9_objects(conn, recorded)
+        if SCHEMA_VERSION >= 9 and recorded == 8:
+            self._migrate_v9(conn)
+            recorded = 9
+        self._check_v10_objects(conn, recorded)
+        if SCHEMA_VERSION >= 10 and recorded == 9:
+            self._migrate_v10(conn)
 
     def _check_v5_objects(self, conn: sqlite3.Connection, recorded: int) -> None:
         """Ledger ↔ object consistency for the v5 node_leases table (fail-closed)."""
@@ -892,10 +1259,14 @@ class EventStore:
             raise MigrationError(f"schema migration to v5 failed and was rolled back: {error}") from error
 
     def _check_v6_objects(self, conn: sqlite3.Connection, recorded: int) -> None:
-        """Ledger ↔ object consistency for the v6 retrieval objects (fail-closed)."""
+        """Ledger ↔ object consistency for the v6 retrieval objects (fail-closed).
+
+        Schema v8 drops ``symbols.name_tail`` (computed at query time), so the
+        v6 check only applies to stores that have not yet reached v8.
+        """
         has_name_tail = self._column_exists(conn, "symbols", "name_tail")
         has_watch = self._table_exists(conn, "symbols_watch")
-        if recorded >= 6 and not has_name_tail:
+        if 6 <= recorded < 8 and not has_name_tail:
             raise SchemaStateError(
                 "schema_versions records v6 but symbols.name_tail is missing; refusing to open an inconsistent store"
             )
@@ -928,6 +1299,165 @@ class EventStore:
             raise
         except sqlite3.Error as error:
             raise MigrationError(f"schema migration to v6 failed and was rolled back: {error}") from error
+
+    @staticmethod
+    def _index_exists(conn: sqlite3.Connection, name: str) -> bool:
+        return (
+            conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?", (name,)).fetchone()
+            is not None
+        )
+
+    def _check_v7_objects(self, conn: sqlite3.Connection, recorded: int) -> None:
+        """Ledger ↔ object consistency for the v7 index diet (fail-closed):
+        a v7 record means the dieted indexes are gone; a pre-v7 record means
+        they are still present."""
+        present = [name for name in _SCHEMA_V7_DROPPED_INDEXES if self._index_exists(conn, name)]
+        if recorded >= 7 and present:
+            raise SchemaStateError(
+                f"schema_versions records v7 but dieted indexes still exist: {', '.join(present)}; "
+                "refusing to open an inconsistent store"
+            )
+        if 3 <= recorded < 7 and len(present) != len(_SCHEMA_V7_DROPPED_INDEXES):
+            missing = [name for name in _SCHEMA_V7_DROPPED_INDEXES if name not in present]
+            raise SchemaStateError(
+                f"schema_versions records v{recorded} but pre-v7 indexes are missing: {', '.join(missing)}; "
+                "refusing to guess the schema state"
+            )
+
+    def _migrate_v7(self, conn: sqlite3.Connection) -> None:
+        """v6 -> v7 (W-A index diet): drop three redundant indexes, one transaction."""
+        try:
+            with self.transaction() as tx:
+                for statement in _SCHEMA_V7_STATEMENTS:
+                    tx.execute(statement)
+                tx.execute(
+                    "INSERT INTO schema_versions (version, applied_at, description) VALUES (7, ?, ?)",
+                    (_now_iso(), _SCHEMA_V7_DESCRIPTION),
+                )
+        except StoreError:
+            raise
+        except sqlite3.Error as error:
+            raise MigrationError(f"schema migration to v7 failed and was rolled back: {error}") from error
+
+    def _check_v8_objects(self, conn: sqlite3.Connection, recorded: int) -> None:
+        """Ledger ↔ object consistency for the v8 interning tables (fail-closed)."""
+        has_paths = self._table_exists(conn, "paths")
+        has_nodes = self._table_exists(conn, "nodes")
+        has_kinds = self._table_exists(conn, "kinds")
+        states = (("paths", has_paths), ("nodes", has_nodes), ("kinds", has_kinds))
+        if recorded >= 8 and not (has_paths and has_nodes and has_kinds):
+            missing = [name for name, present_state in states if not present_state]
+            raise SchemaStateError(
+                f"schema_versions records v8 but interning tables are missing: {', '.join(missing)}; "
+                "refusing to open an inconsistent store"
+            )
+        if 3 <= recorded < 8 and (has_paths or has_nodes or has_kinds):
+            present = [name for name, present_state in states if present_state]
+            raise SchemaStateError(
+                f"interning tables exist without a v8 schema_versions record: {', '.join(present)}; "
+                "refusing to guess the schema state"
+            )
+
+    def _migrate_v8(self, conn: sqlite3.Connection) -> None:
+        """v7 -> v8 (W-A phase 2): intern paths/nodes/kinds, drop derived columns,
+        rebuild v3 tables with integer FKs, one transaction."""
+        try:
+            with self.transaction() as tx:
+                for statement in _SCHEMA_V8_STATEMENTS:
+                    tx.execute(statement)
+                tx.execute(
+                    "INSERT INTO schema_versions (version, applied_at, description) VALUES (8, ?, ?)",
+                    (_now_iso(), _SCHEMA_V8_DESCRIPTION),
+                )
+        except StoreError:
+            raise
+        except sqlite3.Error as error:
+            raise MigrationError(f"schema migration to v8 failed and was rolled back: {error}") from error
+
+    def _check_v9_objects(self, conn: sqlite3.Connection, recorded: int) -> None:
+        """Ledger ↔ object consistency for the v9 unresolved_refs diet (fail-closed).
+
+        At v9+ the interning table exists and ``unresolved_refs`` carries
+        ``first_seen_id`` instead of ``first_seen``/``name_tail``; below v9 the
+        opposite. A store that disagrees either way is not guessed at.
+        """
+        has_first_seen = self._table_exists(conn, "first_seen")
+        if recorded >= 9:
+            if not has_first_seen:
+                raise SchemaStateError(
+                    "schema_versions records v9 but the first_seen table is missing; "
+                    "refusing to open an inconsistent store"
+                )
+            stale = [
+                column
+                for column in ("first_seen", "name_tail")
+                if self._column_exists(conn, "unresolved_refs", column)
+            ]
+            if stale:
+                raise SchemaStateError(
+                    f"schema_versions records v9 but unresolved_refs still has {stale}; "
+                    "refusing to open an inconsistent store"
+                )
+        elif has_first_seen or self._column_exists(conn, "unresolved_refs", "first_seen_id"):
+            raise SchemaStateError(
+                "first_seen/first_seen_id exists without a v9 schema_versions record; "
+                "refusing to guess the schema state"
+            )
+
+    def _migrate_v9(self, conn: sqlite3.Connection) -> None:
+        """v8 -> v9 (W-C): intern first_seen, drop the derived name_tail, one transaction."""
+        try:
+            with self.transaction() as tx:
+                for statement in _SCHEMA_V9_STATEMENTS:
+                    tx.execute(statement)
+                tx.execute(
+                    "INSERT INTO schema_versions (version, applied_at, description) VALUES (9, ?, ?)",
+                    (_now_iso(), _SCHEMA_V9_DESCRIPTION),
+                )
+        except StoreError:
+            raise
+        except sqlite3.Error as error:
+            raise MigrationError(f"schema migration to v9 failed and was rolled back: {error}") from error
+
+    def _check_v10_objects(self, conn: sqlite3.Connection, recorded: int) -> None:
+        """Ledger ↔ object consistency for the v10 nodes index (fail-closed).
+
+        v10 adds nothing but the UNIQUE constraint on ``nodes.node_id``, so the
+        observable difference is the index. A store that claims v10 without it —
+        or has it below v10 — is not guessed at.
+        """
+        has_index = bool(
+            conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'index' AND tbl_name = 'nodes' "
+                "AND name NOT LIKE 'sqlite_autoindex%' "
+                "AND sql LIKE '%node_id%'"
+            ).fetchone()
+        )
+        if recorded >= 10 and not has_index:
+            raise SchemaStateError(
+                "schema_versions records v10 but nodes.node_id has no index; "
+                "refusing to open an inconsistent store"
+            )
+        if recorded < 10 and has_index:
+            raise SchemaStateError(
+                "nodes.node_id is indexed without a v10 schema_versions record; "
+                "refusing to guess the schema state"
+            )
+
+    def _migrate_v10(self, conn: sqlite3.Connection) -> None:
+        """v9 -> v10: rebuild ``nodes`` with node_id UNIQUE (one transaction)."""
+        try:
+            with self.transaction() as tx:
+                for statement in _SCHEMA_V10_STATEMENTS:
+                    tx.execute(statement)
+                tx.execute(
+                    "INSERT INTO schema_versions (version, applied_at, description) VALUES (10, ?, ?)",
+                    (_now_iso(), _SCHEMA_V10_DESCRIPTION),
+                )
+        except StoreError:
+            raise
+        except sqlite3.Error as error:
+            raise MigrationError(f"schema migration to v10 failed and was rolled back: {error}") from error
 
     def applied_migrations(self) -> list[int]:
         with self.read() as conn:
@@ -1807,17 +2337,17 @@ class EventStore:
     ) -> None:
         """Record one tracked source file, replacing any earlier observation.
 
-        v6: ``path_rev`` (the reversed path) is maintained here so the
-        resolver's module-file suffix match stays index-seekable.
+        v8: ``path_rev`` is dropped; the resolver's module-file suffix match
+        computes the reversed path at query time.
         """
         with self.transaction() as conn:
             conn.execute(
-                "INSERT INTO files (path, sha256, size, mtime, language, generated_hint, extraction_version, "
-                "path_rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                "INSERT INTO files (path, sha256, size, mtime, language, generated_hint, extraction_version) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT (path) DO UPDATE SET "
                 "sha256 = excluded.sha256, size = excluded.size, mtime = excluded.mtime, "
                 "language = excluded.language, generated_hint = excluded.generated_hint, "
-                "extraction_version = excluded.extraction_version, path_rev = excluded.path_rev",
+                "extraction_version = excluded.extraction_version",
                 (
                     path,
                     sha256,
@@ -1826,7 +2356,6 @@ class EventStore:
                     language,
                     int(generated_hint),
                     int(extraction_version),
-                    path[::-1],
                 ),
             )
 
@@ -1857,32 +2386,85 @@ class EventStore:
 
     # ---------------------------------------------------------- v3: symbols
 
+    def _intern_path(self, conn: sqlite3.Connection, path: str) -> int:
+        """Return the path_id for *path*, inserting it if absent."""
+        row = conn.execute("SELECT path_id FROM paths WHERE path = ?", (path,)).fetchone()
+        if row is not None:
+            return int(row["path_id"])
+        cursor = conn.execute("INSERT INTO paths (path) VALUES (?)", (path,))
+        new_id = cursor.lastrowid
+        assert new_id is not None  # AUTOINCREMENT table: SQLite always assigns one
+        return int(new_id)
+
+    def _intern_node(self, conn: sqlite3.Connection, node_id: str) -> int:
+        """Return the node_pk for *node_id*, inserting it if absent."""
+        row = conn.execute("SELECT node_pk FROM nodes WHERE node_id = ?", (node_id,)).fetchone()
+        if row is not None:
+            return int(row["node_pk"])
+        cursor = conn.execute("INSERT INTO nodes (node_id) VALUES (?)", (node_id,))
+        new_id = cursor.lastrowid
+        assert new_id is not None  # AUTOINCREMENT table: SQLite always assigns one
+        return int(new_id)
+
+    def _intern_kind(self, conn: sqlite3.Connection, kind: str) -> int:
+        """Return the kind_id for *kind*, inserting it if absent."""
+        row = conn.execute("SELECT kind_id FROM kinds WHERE kind = ?", (kind,)).fetchone()
+        if row is not None:
+            return int(row["kind_id"])
+        cursor = conn.execute("INSERT INTO kinds (kind) VALUES (?)", (kind,))
+        new_id = cursor.lastrowid
+        assert new_id is not None  # AUTOINCREMENT table: SQLite always assigns one
+        return int(new_id)
+
+    @staticmethod
+    def _intern_first_seen(conn: sqlite3.Connection, seen: str) -> int:
+        """Return the first_seen_id for the provenance marker *seen* (v9)."""
+        row = conn.execute("SELECT first_seen_id FROM first_seen WHERE seen = ?", (seen,)).fetchone()
+        if row is not None:
+            return int(row["first_seen_id"])
+        cursor = conn.execute("INSERT INTO first_seen (seen) VALUES (?)", (seen,))
+        new_id = cursor.lastrowid
+        assert new_id is not None  # AUTOINCREMENT table: SQLite always assigns one
+        return int(new_id)
+
     def upsert_symbol(self, *, node_id: str, name: str, kind: str, path: str, line: int, col: int = -1) -> None:
-        """Record one symbol; v6 maintains ``name_tail`` (extractor tail semantics)."""
+        """Record one symbol; v8 interns path/kind, drops the stored name_tail."""
         with self.transaction() as conn:
+            node_pk = self._intern_node(conn, node_id)
+            path_id = self._intern_path(conn, path)
+            kind_id = self._intern_kind(conn, kind)
             conn.execute(
-                "INSERT INTO symbols (node_id, name, kind, path, line, col, name_tail) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT (node_id) DO UPDATE SET "
-                "name = excluded.name, kind = excluded.kind, path = excluded.path, "
-                "line = excluded.line, col = excluded.col, name_tail = excluded.name_tail",
-                (node_id, name, kind, path, int(line), int(col), symbol_name_tail(name)),
+                "INSERT INTO symbols (node_pk, name, kind_id, path_id, line, col) "
+                "VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (node_pk) DO UPDATE SET "
+                "name = excluded.name, kind_id = excluded.kind_id, path_id = excluded.path_id, "
+                "line = excluded.line, col = excluded.col",
+                (node_pk, name, kind_id, path_id, int(line), int(col)),
             )
 
     def symbols_with_tail(self, name_tail: str) -> list[SymbolRow]:
-        """Indexed tail lookup (v6 ``idx_symbols_name_tail``): every symbol whose
-        last ``.``/``::`` name segment equals ``name_tail``, canonical order."""
+        """Tail lookup (v8: computed at query time, no stored name_tail)."""
         with self.read() as conn:
             rows = conn.execute(
-                "SELECT * FROM symbols WHERE name_tail = ? ORDER BY path, line, col, node_id", (name_tail,)
+                "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col "
+                "FROM symbols s "
+                "JOIN nodes n ON s.node_pk = n.node_pk "
+                "JOIN kinds k ON s.kind_id = k.kind_id "
+                "JOIN paths p ON s.path_id = p.path_id "
+                "WHERE s.name LIKE '%.' || ? OR s.name LIKE '%::' || ? OR s.name = ? "
+                "ORDER BY p.path, s.line, s.col, n.node_id",
+                (name_tail, name_tail, name_tail),
             ).fetchall()
         return [self._symbol_row(row) for row in rows]
 
     def symbols_with_tail_count(self, name_tail: str) -> int:
-        """How many symbols end in *name_tail* (v6 index, count only). See
-        :meth:`symbols_named_count` for why the count is its own primitive."""
+        """How many symbols end in *name_tail* (v8: computed at query time)."""
         with self.read() as conn:
-            row = conn.execute("SELECT COUNT(*) AS n FROM symbols WHERE name_tail = ?", (name_tail,)).fetchone()
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM symbols "
+                "WHERE name LIKE '%.' || ? OR name LIKE '%::' || ? OR name = ?",
+                (name_tail, name_tail, name_tail),
+            ).fetchone()
         return 0 if row is None else int(row["n"])
 
     def symbols_revision(self) -> int:
@@ -1905,25 +2487,41 @@ class EventStore:
 
     def symbol_by_node(self, node_id: str) -> SymbolRow | None:
         with self.read() as conn:
-            row = conn.execute("SELECT * FROM symbols WHERE node_id = ?", (node_id,)).fetchone()
+            row = conn.execute(
+                "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col "
+                "FROM symbols s "
+                "JOIN nodes n ON s.node_pk = n.node_pk "
+                "JOIN kinds k ON s.kind_id = k.kind_id "
+                "JOIN paths p ON s.path_id = p.path_id "
+                "WHERE n.node_id = ?",
+                (node_id,),
+            ).fetchone()
         return None if row is None else self._symbol_row(row)
 
     def symbols_named(self, name: str, *, case_insensitive: bool = False) -> list[SymbolRow]:
-        """Exact-name lookup; the insensitive form seeks ``idx_symbols_lower_name``.
-
-        The insensitive predicate must stay exactly ``lower(name) = lower(?)``
-        — any other form (``COLLATE NOCASE``, pre-lowered parameter) silently
-        degenerates to a table scan (codegraph searchNodes rule).
-        """
+        """Exact-name lookup; v8: case-insensitive is a bounded scan."""
         with self.read() as conn:
             if case_insensitive:
                 rows = conn.execute(
-                    "SELECT * FROM symbols WHERE lower(name) = lower(?) ORDER BY path, line, col, node_id",
+                    "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col "
+                    "FROM symbols s "
+                    "JOIN nodes n ON s.node_pk = n.node_pk "
+                    "JOIN kinds k ON s.kind_id = k.kind_id "
+                    "JOIN paths p ON s.path_id = p.path_id "
+                    "WHERE lower(s.name) = lower(?) "
+                    "ORDER BY p.path, s.line, s.col, n.node_id",
                     (name,),
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT * FROM symbols WHERE name = ? ORDER BY path, line, col, node_id", (name,)
+                    "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col "
+                    "FROM symbols s "
+                    "JOIN nodes n ON s.node_pk = n.node_pk "
+                    "JOIN kinds k ON s.kind_id = k.kind_id "
+                    "JOIN paths p ON s.path_id = p.path_id "
+                    "WHERE s.name = ? "
+                    "ORDER BY p.path, s.line, s.col, n.node_id",
+                    (name,),
                 ).fetchall()
         return [self._symbol_row(row) for row in rows]
 
@@ -1945,7 +2543,15 @@ class EventStore:
 
     def symbols_in_path(self, path: str) -> list[SymbolRow]:
         with self.read() as conn:
-            rows = conn.execute("SELECT * FROM symbols WHERE path = ? ORDER BY line, col, node_id", (path,)).fetchall()
+            rows = conn.execute(
+                "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col "
+                "FROM symbols s "
+                "JOIN nodes n ON s.node_pk = n.node_pk "
+                "JOIN kinds k ON s.kind_id = k.kind_id "
+                "JOIN paths p ON s.path_id = p.path_id "
+                "WHERE p.path = ? ORDER BY s.line, s.col, n.node_id",
+                (path,),
+            ).fetchall()
         return [self._symbol_row(row) for row in rows]
 
     def symbols_containing(self, fragment: str, *, limit: int = 64) -> list[SymbolRow]:
@@ -1964,13 +2570,119 @@ class EventStore:
         escaped = fragment.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         with self.read() as conn:
             rows = conn.execute(
-                "SELECT * FROM symbols WHERE lower(name) LIKE '%' || lower(?) || '%' ESCAPE '\\' "
-                "ORDER BY length(name), name, path, line, col, node_id LIMIT ?",
+                "SELECT n.node_id, s.name, k.kind, p.path, s.line, s.col "
+                "FROM symbols s "
+                "JOIN nodes n ON s.node_pk = n.node_pk "
+                "JOIN kinds k ON s.kind_id = k.kind_id "
+                "JOIN paths p ON s.path_id = p.path_id "
+                "WHERE lower(s.name) LIKE '%' || lower(?) || '%' ESCAPE '\\' "
+                "ORDER BY length(s.name), s.name, p.path, s.line, s.col, n.node_id LIMIT ?",
                 (escaped, limit),
             ).fetchall()
         return [self._symbol_row(row) for row in rows]
 
     # ------------------------------------------------------ v3: graph edges
+
+    # Edge-identity dedup (schema v8): the 5-column unique index
+    # ``idx_graph_edges_identity`` was dropped in the W-A index diet (335,872 B
+    # on the L1 corpus, 14.4% of the store). Dedup is preserved logically by an
+    # atomic ``INSERT ... SELECT ... WHERE NOT EXISTS`` — the existence probe
+    # seeks ``idx_graph_edges_target_kind`` (target_pk, kind_id) and filters the
+    # handful of remaining rows, so no unique index is maintained just to make
+    # ``INSERT OR IGNORE`` work. NULL line/col folds to -1 exactly as the old
+    # IFNULL identity did.
+    _EDGE_INSERT_SQL = (
+        "INSERT INTO graph_edges (source_pk, target_pk, kind_id, line, col, metadata, provenance) "
+        "SELECT ?, ?, ?, ?, ?, ?, ? "
+        "WHERE NOT EXISTS ("
+        "    SELECT 1 FROM graph_edges "
+        "    WHERE source_pk = ? AND target_pk = ? AND kind_id = ? "
+        "    AND IFNULL(line, -1) = IFNULL(?, -1) AND IFNULL(col, -1) = IFNULL(?, -1)"
+        ")"
+    )
+
+    # W-D batch dedup (L1 run4 regression review, Option A): the per-row probe
+    # above costs ~181 us/edge when executed 2,607 times per ingest (+28.9%
+    # ingest_wall_s on L1). The batch path instead bulk-loads a TEMP table
+    # (no dedup, one executemany), then runs ONE set-based
+    # ``INSERT ... SELECT ... WHERE NOT EXISTS`` against ``graph_edges``.
+    # ``seq`` preserves caller order so intra-batch duplicates resolve
+    # first-wins exactly like the row-by-row loop; the MIN(seq) GROUP BY
+    # collapses them on the IFNULL-folded identity before the probe.
+    _EDGE_TEMP_TABLE_SQL = (
+        "CREATE TEMP TABLE incoming_edges ("
+        "seq INTEGER PRIMARY KEY, source_pk INTEGER, target_pk INTEGER, kind_id INTEGER, "
+        "line INTEGER, col INTEGER, metadata TEXT, provenance TEXT)"
+    )
+    _EDGE_TEMP_INSERT_SQL = (
+        "INSERT INTO incoming_edges (source_pk, target_pk, kind_id, line, col, metadata, provenance) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)"
+    )
+    _EDGE_BATCH_DEDUP_SQL = (
+        "INSERT INTO graph_edges (source_pk, target_pk, kind_id, line, col, metadata, provenance) "
+        "SELECT ie.source_pk, ie.target_pk, ie.kind_id, ie.line, ie.col, ie.metadata, ie.provenance "
+        "FROM incoming_edges ie "
+        "WHERE ie.seq IN ("
+        "    SELECT MIN(seq) FROM incoming_edges "
+        "    GROUP BY source_pk, target_pk, kind_id, IFNULL(line, -1), IFNULL(col, -1)"
+        ") "
+        "AND NOT EXISTS ("
+        "    SELECT 1 FROM graph_edges ge "
+        "    WHERE ge.source_pk = ie.source_pk AND ge.target_pk = ie.target_pk AND ge.kind_id = ie.kind_id "
+        "    AND IFNULL(ge.line, -1) = IFNULL(ie.line, -1) "
+        "    AND IFNULL(ge.col, -1) = IFNULL(ie.col, -1)"
+        ") "
+        "ORDER BY ie.seq"
+    )
+    _EDGE_TEMP_DROP_SQL = "DROP TABLE incoming_edges"
+
+    @classmethod
+    def _edge_insert_params(
+        cls,
+        source_pk: int,
+        target_pk: int,
+        kind_id: int,
+        line: int | None,
+        col: int | None,
+        metadata: str | None,
+        provenance: str | None,
+    ) -> tuple[object, ...]:
+        return (
+            source_pk,
+            target_pk,
+            kind_id,
+            line,
+            col,
+            metadata,
+            provenance,
+            source_pk,
+            target_pk,
+            kind_id,
+            line,
+            col,
+        )
+
+    @classmethod
+    def _insert_edges_batch(cls, conn: sqlite3.Connection, rows: Sequence[tuple[object, ...]]) -> int:
+        """Set-based edge dedup: bulk-load TEMP ``incoming_edges``, one
+        ``INSERT ... SELECT ... WHERE NOT EXISTS``, drop the temp table.
+
+        ``rows`` carries raw 7-tuples (source_pk, target_pk, kind_id, line, col,
+        metadata, provenance) in caller order; the temp table's ``seq``
+        AUTOINCREMENT preserves that order for first-wins intra-batch dedup.
+        Returns the number of rows actually inserted into ``graph_edges``.
+        Must run inside the caller's transaction (TEMP tables are
+        connection-local and vanish on rollback with it).
+        """
+        if not rows:
+            return 0
+        conn.execute(cls._EDGE_TEMP_TABLE_SQL)
+        try:
+            conn.executemany(cls._EDGE_TEMP_INSERT_SQL, rows)
+            cursor = conn.execute(cls._EDGE_BATCH_DEDUP_SQL)
+            return max(cursor.rowcount, 0)
+        finally:
+            conn.execute(cls._EDGE_TEMP_DROP_SQL)
 
     def add_graph_edge(
         self,
@@ -1982,17 +2694,58 @@ class EventStore:
         metadata: str | None = None,
         provenance: str | None = None,
     ) -> bool:
-        """Insert one edge; identity duplicates (per ``idx_graph_edges_identity``) are ignored.
+        """Insert one edge; identity duplicates (source/target/kind with NULL
+        line/col folded to -1, the v7 probe replacing ``idx_graph_edges_identity``)
+        are ignored.
 
         Returns True when a row was actually inserted.
         """
         with self.transaction() as conn:
+            source_pk = self._intern_node(conn, source)
+            target_pk = self._intern_node(conn, target)
+            kind_id = self._intern_kind(conn, kind)
             cursor = conn.execute(
-                "INSERT OR IGNORE INTO graph_edges (source, target, kind, line, col, metadata, provenance) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (source, target, kind, line, col, metadata, provenance),
+                self._EDGE_INSERT_SQL,
+                self._edge_insert_params(source_pk, target_pk, kind_id, line, col, metadata, provenance),
             )
         return cursor.rowcount > 0
+
+    def _intern_nodes_bulk(self, conn: sqlite3.Connection, node_ids: Iterable[str]) -> dict[str, int]:
+        """Return ``node_id -> node_pk`` for *node_ids*, inserting the missing ones.
+
+        ``_intern_node`` costs one ``SELECT`` per id. The resolve write phase
+        calls it twice per edge (source and target), so a 23k-edge batch paid
+        ~46k probes — measured as the top self-time (12.9 %) of a django-scale
+        ingest profile. This form resolves everything in one probe per chunk.
+        Missing ids are inserted **sorted** so pk assignment stays
+        ``PYTHONHASHSEED``-independent.
+        """
+        wanted = sorted({str(n) for n in node_ids})
+        if not wanted:
+            return {}
+        out: dict[str, int] = {}
+        chunk = 900
+        missing: list[str] = []
+        for start in range(0, len(wanted), chunk):
+            part = wanted[start : start + chunk]
+            marks = ",".join("?" * len(part))
+            for pk, nid in conn.execute(
+                f"SELECT node_pk, node_id FROM nodes WHERE node_id IN ({marks})",  # nosec B608 -- marks are placeholders
+                tuple(part),
+            ):
+                out[str(nid)] = int(pk)
+            missing.extend(nid for nid in part if nid not in out)
+        if missing:
+            conn.executemany("INSERT INTO nodes (node_id) VALUES (?)", [(nid,) for nid in missing])
+            for start in range(0, len(missing), chunk):
+                part = missing[start : start + chunk]
+                marks = ",".join("?" * len(part))
+                for pk, nid in conn.execute(
+                    f"SELECT node_pk, node_id FROM nodes WHERE node_id IN ({marks})",  # nosec B608 -- marks are placeholders
+                    tuple(part),
+                ):
+                    out[str(nid)] = int(pk)
+        return out
 
     def add_graph_edges(self, edges: Iterable[Mapping[str, Any]], *, batch_size: int | None = None) -> int:
         """Insert a batch of edges in one transaction; returns the inserted count.
@@ -2002,50 +2755,46 @@ class EventStore:
         insertion order, so a deterministic caller gets deterministic rowids.
 
         ``batch_size`` (SUB-135, additive): when set, rows flush through
-        ``executemany`` in chunks of that size (the disk profile's
+        the set-based dedup in chunks of that size (the disk profile's
         group-commit batch) inside the SAME transaction — insertion order
         and the returned count are unchanged.
+
+        W-D: both paths use the temp-table set-based dedup
+        (``_insert_edges_batch``) — one ``INSERT ... SELECT ... WHERE NOT
+        EXISTS`` per chunk instead of one probe per row.
         """
         if batch_size is not None and (isinstance(batch_size, bool) or batch_size < 1):
             raise StoreError(f"batch_size must be an int >= 1, got {batch_size!r}")
-        inserted = 0
+        rows = []
         with self.transaction() as conn:
+            edge_list = list(edges)
+            # Resolve every endpoint in one pass: the per-edge ``_intern_node``
+            # pair cost ~46k probes on a 23k-edge resolve batch (top self-time).
+            endpoints = self._intern_nodes_bulk(
+                conn, (str(v) for edge in edge_list for v in (edge["source"], edge["target"]))
+            )
+            kind_ids: dict[str, int] = {}
+            for edge in edge_list:
+                kind = str(edge["kind"])
+                kind_id = kind_ids.get(kind)
+                if kind_id is None:
+                    kind_id = self._intern_kind(conn, kind)
+                    kind_ids[kind] = kind_id
+                rows.append((
+                    endpoints[str(edge["source"])],
+                    endpoints[str(edge["target"])],
+                    kind_id,
+                    edge.get("line"),
+                    edge.get("col"),
+                    edge.get("metadata"),
+                    edge.get("provenance"),
+                ))
+            inserted = 0
             if batch_size:
-                rows = [
-                    (
-                        str(edge["source"]),
-                        str(edge["target"]),
-                        str(edge["kind"]),
-                        edge.get("line"),
-                        edge.get("col"),
-                        edge.get("metadata"),
-                        edge.get("provenance"),
-                    )
-                    for edge in edges
-                ]
                 for start in range(0, len(rows), batch_size):
-                    cursor = conn.executemany(
-                        "INSERT OR IGNORE INTO graph_edges (source, target, kind, line, col, metadata, provenance) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                        rows[start : start + batch_size],
-                    )
-                    inserted += max(cursor.rowcount, 0)
+                    inserted += self._insert_edges_batch(conn, rows[start : start + batch_size])
                 return inserted
-            for edge in edges:
-                cursor = conn.execute(
-                    "INSERT OR IGNORE INTO graph_edges (source, target, kind, line, col, metadata, provenance) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        str(edge["source"]),
-                        str(edge["target"]),
-                        str(edge["kind"]),
-                        edge.get("line"),
-                        edge.get("col"),
-                        edge.get("metadata"),
-                        edge.get("provenance"),
-                    ),
-                )
-                inserted += cursor.rowcount
+            inserted = self._insert_edges_batch(conn, rows)
         return inserted
 
     @staticmethod
@@ -2074,17 +2823,22 @@ class EventStore:
         if sql is not None:
             return sql
         if direction == "outgoing":
-            where_column, order_column = "source", "target"
+            where_column, order_column = "source_pk", "target_pk"
         else:
-            where_column, order_column = "target", "source"
+            where_column, order_column = "target_pk", "source_pk"
         sql = (
-            "SELECT edge_id, source, target, kind, line, col, metadata, provenance FROM graph_edges "
-            f"WHERE {where_column} = ?"  # nosec B608 -- where_column is a fixed internal allowlist value
+            "SELECT e.edge_id, ns.node_id AS source, nt.node_id AS target, k.kind, "
+            "e.line, e.col, e.metadata, e.provenance "
+            "FROM graph_edges e "
+            "JOIN nodes ns ON e.source_pk = ns.node_pk "
+            "JOIN nodes nt ON e.target_pk = nt.node_pk "
+            "JOIN kinds k ON e.kind_id = k.kind_id "
+            f"WHERE e.{where_column} = (SELECT node_pk FROM nodes WHERE node_id = ?)"  # nosec B608 -- where_column is a fixed internal allowlist value
         )
         if kinds:
             placeholders = ", ".join("?" for _ in kinds)
-            sql += f" AND kind IN ({placeholders})"
-        sql += f" ORDER BY kind, {order_column}, IFNULL(line, -1), IFNULL(col, -1), edge_id"
+            sql += f" AND k.kind IN ({placeholders})"
+        sql += f" ORDER BY k.kind, {order_column}, IFNULL(e.line, -1), IFNULL(e.col, -1), e.edge_id"
         if len(self._adjacency_sql_cache) >= _ADJACENCY_SQL_CACHE_LIMIT:
             self._adjacency_sql_cache.clear()
         self._adjacency_sql_cache[key] = sql
@@ -2145,29 +2899,29 @@ class EventStore:
         source_node_id: str,
         target_name: str,
         kind: str,
-        name_tail: str | None = None,
         first_seen: str | None = None,
     ) -> int:
         """Park one cross-file reference as ``pending``; returns its ref_id.
 
-        ``name_tail`` defaults to the last dot segment of ``target_name`` —
-        the retry lookup key when a candidate file lands later.
+        Schema v9 stores no tail: the retry key is derived from
+        ``(kind, target_name)`` on every read (:func:`unresolved_name_tail`).
+        ``first_seen`` is interned into ``first_seen(seen)`` and reads back as
+        the identical string.
         """
-        for label, value in (("target_name", target_name), ("name_tail", name_tail)):
-            if value is None:
-                continue
-            try:
-                value.encode("utf-8")
-            except UnicodeEncodeError as error:
-                raise UnresolvedRefError(
-                    f"{label} {value!r} is not UTF-8 encodable; refusing to park an unresolvable reference"
-                ) from error
-        tail = target_name.rsplit(".", 1)[-1] if name_tail is None else name_tail
+        try:
+            target_name.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise UnresolvedRefError(
+                f"target_name {target_name!r} is not UTF-8 encodable; refusing to park an unresolvable reference"
+            ) from error
         with self.transaction() as conn:
+            source_node_pk = self._intern_node(conn, source_node_id)
+            kind_id = self._intern_kind(conn, kind)
+            first_seen_id = self._intern_first_seen(conn, first_seen or _now_iso())
             cursor = conn.execute(
-                "INSERT INTO unresolved_refs (source_node_id, target_name, name_tail, kind, status, "
-                "first_seen, attempts) VALUES (?, ?, ?, ?, 'pending', ?, 0)",
-                (source_node_id, target_name, tail, kind, first_seen or _now_iso()),
+                "INSERT INTO unresolved_refs (source_node_pk, target_name, kind_id, status, "
+                "first_seen_id, attempts) VALUES (?, ?, ?, 'pending', ?, 0)",
+                (source_node_pk, target_name, kind_id, first_seen_id),
             )
         ref_id = cursor.lastrowid
         assert ref_id is not None  # AUTOINCREMENT table: SQLite always assigns one
@@ -2190,12 +2944,15 @@ class EventStore:
 
     def unresolved_ref(self, ref_id: int) -> UnresolvedRefRow | None:
         with self.read() as conn:
-            row = conn.execute("SELECT * FROM unresolved_refs WHERE ref_id = ?", (int(ref_id),)).fetchone()
+            row = conn.execute(
+                f"{UNRESOLVED_REF_SELECT} WHERE r.ref_id = ?",  # nosec B608 -- module-owned projection
+                (int(ref_id),),
+            ).fetchone()
         return None if row is None else self._unresolved_ref_row(row)
 
     def pending_unresolved_refs(self, *, limit: int | None = None) -> list[UnresolvedRefRow]:
         """The pending retry queue, oldest first (seeks ``idx_unresolved_pending``)."""
-        sql = "SELECT * FROM unresolved_refs WHERE status = 'pending' ORDER BY first_seen, ref_id"
+        sql = f"{UNRESOLVED_REF_SELECT} WHERE r.status = 'pending' ORDER BY fs.seen, r.ref_id"
         parameters: tuple[Any, ...] = ()
         if limit is not None:
             sql += " LIMIT ?"
@@ -2227,15 +2984,23 @@ class EventStore:
         return 0 if row is None else int(row["n"])
 
     def failed_unresolved_refs(self, *, name_tail: str | None = None) -> list[UnresolvedRefRow]:
-        """Failed refs, optionally narrowed to one tail (``idx_unresolved_failed_tail``)."""
+        """Failed refs, optionally narrowed to one tail.
+
+        Schema v8 dropped ``idx_unresolved_failed_tail`` and v9 dropped the
+        stored tail: the once-per-pass retry sweep runs as a plain bounded scan
+        over the (small) unresolved_refs table, comparing the tail derived at
+        query time (``UNRESOLVED_NAME_TAIL_SQL``).
+        """
         with self.read() as conn:
             if name_tail is None:
                 rows = conn.execute(
-                    "SELECT * FROM unresolved_refs WHERE status = 'failed' ORDER BY name_tail, ref_id"
+                    f"{UNRESOLVED_REF_SELECT} WHERE r.status = 'failed' "  # nosec B608 -- module-owned projection
+                    f"ORDER BY {UNRESOLVED_NAME_TAIL_SQL}, r.ref_id"
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT * FROM unresolved_refs WHERE status = 'failed' AND name_tail = ? ORDER BY ref_id",
+                    f"{UNRESOLVED_REF_SELECT} WHERE r.status = 'failed' "  # nosec B608 -- module-owned projection
+                    f"AND {UNRESOLVED_NAME_TAIL_SQL} = ? ORDER BY r.ref_id",
                     (name_tail,),
                 ).fetchall()
         return [self._unresolved_ref_row(row) for row in rows]
@@ -2306,7 +3071,10 @@ class EventStore:
             updated: dict[int, UnresolvedRefRow] = {}
             for chunk in _chunked(ids, 400):
                 placeholders = ",".join("?" for _ in chunk)
-                for row in conn.execute(f"SELECT * FROM unresolved_refs WHERE ref_id IN ({placeholders})", chunk):
+                for row in conn.execute(
+                    f"{UNRESOLVED_REF_SELECT} WHERE r.ref_id IN ({placeholders})",  # nosec B608 -- module-owned projection, generated placeholders
+                    chunk,
+                ):
                     updated[int(row["ref_id"])] = self._unresolved_ref_row(row)
         return [updated[ref_id] for ref_id in ids]
 
@@ -2316,15 +3084,52 @@ class EventStore:
         ``attempts`` is preserved — it counts resolution attempts, not queue
         re-entries.
         """
+        return self.retry_failed_refs([ref_id])[0]
+
+    def retry_failed_refs(self, ref_ids: Sequence[int]) -> list[UnresolvedRefRow]:
+        """Batch form of :meth:`retry_failed_ref` — ONE transaction, same checks.
+
+        The single-ref form costs one ``BEGIN``/``COMMIT`` per ref. The resolve
+        sweep can retry thousands of refs in one run (a 910-file django tree
+        parks ~2,600 failed refs), so per-ref commits made the retry step scale
+        with the corpus rather than with the work. Ordering is the caller's:
+        rows come back in the order the ids were given, and the update is a
+        single statement, so the outcome is identical to the loop it replaces.
+        """
+        ids = [int(ref_id) for ref_id in ref_ids]
+        if not ids:
+            return []
+        out: list[UnresolvedRefRow] = []
+        # Chunked so the IN list stays under SQLite's variable limit while the
+        # whole sweep still costs O(n / chunk) statements, not O(n).
+        chunk = 900
         with self.transaction() as conn:
-            row = conn.execute("SELECT * FROM unresolved_refs WHERE ref_id = ?", (int(ref_id),)).fetchone()
-            if row is None:
-                raise UnresolvedRefError(f"unresolved ref {ref_id} does not exist")
-            if str(row["status"]) != "failed":
-                raise UnresolvedRefError(
-                    f"unresolved ref {ref_id} is {str(row['status'])!r}, not 'failed'; refusing to retry"
+            for start in range(0, len(ids), chunk):
+                part = ids[start : start + chunk]
+                marks = ",".join("?" * len(part))
+                rows = conn.execute(
+                    f"{UNRESOLVED_REF_SELECT} WHERE r.ref_id IN ({marks}) ORDER BY r.ref_id",  # nosec B608 -- marks are generated placeholders
+                    tuple(part),
+                ).fetchall()
+                found = {int(row["ref_id"]): row for row in rows}
+                for ref_id in part:
+                    row = found.get(ref_id)
+                    if row is None:
+                        raise UnresolvedRefError(f"unresolved ref {ref_id} does not exist")
+                    if str(row["status"]) != "failed":
+                        raise UnresolvedRefError(
+                            f"unresolved ref {ref_id} is {str(row['status'])!r}, not 'failed'; refusing to retry"
+                        )
+                conn.execute(
+                    f"UPDATE unresolved_refs SET status = 'pending' WHERE ref_id IN ({marks})",  # nosec B608 -- marks are generated placeholders
+                    tuple(part),
                 )
-            conn.execute("UPDATE unresolved_refs SET status = 'pending' WHERE ref_id = ?", (int(ref_id),))
-            updated = conn.execute("SELECT * FROM unresolved_refs WHERE ref_id = ?", (int(ref_id),)).fetchone()
-        assert updated is not None  # same transaction, same row
-        return self._unresolved_ref_row(updated)
+                # Re-read so the returned rows carry the POST-update status, as the
+                # single-ref form did: callers assert on ``status == 'pending'``.
+                after = conn.execute(
+                    f"{UNRESOLVED_REF_SELECT} WHERE r.ref_id IN ({marks}) ORDER BY r.ref_id",  # nosec B608 -- marks are generated placeholders
+                    tuple(part),
+                ).fetchall()
+                by_id = {int(row["ref_id"]): row for row in after}
+                out.extend(self._unresolved_ref_row(by_id[ref_id]) for ref_id in part)
+        return out
